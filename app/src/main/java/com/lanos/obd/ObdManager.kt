@@ -58,6 +58,8 @@ object ObdManager {
     @Volatile var injectionMs = 0.0
     @Volatile var airMassKgH = 0.0
     @Volatile var cycleAirMg = 0.0
+    @Volatile var dutyCycle = 0.0
+    @Volatile var mixture = 0.0
     @Volatile var engineOffFlag = true
     @Volatile var idleFlag = false
     @Volatile var enrichFlag = false
@@ -107,7 +109,6 @@ object ObdManager {
     private var listener: (() -> Unit)? = null
     private var uiTick = 0
 
-    // Флаг однократной инициализации адаптера (ускоряет переподключение)
     @Volatile private var adapterInitialized = false
 
     fun setListener(l: () -> Unit) { listener = l }
@@ -155,19 +156,16 @@ object ObdManager {
                 output = socket?.outputStream
                 elmConnected = true
 
-                // === БЫСТРАЯ ИНИЦИАЛИЗАЦИЯ АДАПТЕРА ===
-                // ATZ делаем только при первом подключении за сессию (экономит ~1 сек)
                 if (!adapterInitialized) {
                     rawCmd("ATZ", 1200)
                     adapterInitialized = true
                 }
-                rawCmd("ATE0")     // echo off
-                rawCmd("ATL0")     // linefeeds off
-                rawCmd("ATH0")     // headers off (компактнее ответ)
-                rawCmd("ATAT2")    // aggressive timing — быстрее
-                rawCmd("ATST32")   // timeout 50 мс (быстрее реагирует)
+                rawCmd("ATE0")
+                rawCmd("ATL0")
+                rawCmd("ATH0")
+                rawCmd("ATAT2")
+                rawCmd("ATST32")
 
-                // Протокол: сначала пробуем KWP2000 fast init (для Ланоса), при отказе — auto
                 rawCmd("ATSP5")
                 var test = rawCmd("0100", 2000)
                 if (!test.contains("41") && !test.contains("40")) {
@@ -208,17 +206,12 @@ object ObdManager {
         notifyUi()
     }
 
-    // === БЫСТРЫЙ ОБМЕН: буферное чтение + ожидание '>' ===
     private fun rawCmd(cmd: String, timeoutMs: Long = 500): String {
         synchronized(lock) {
             return try {
                 val out = output ?: return ""
                 val inp = input ?: return ""
-
-                // Очистить устаревшие данные из входного буфера
-                try {
-                    while (inp.available() > 0) inp.read()
-                } catch (_: Exception) {}
+                try { while (inp.available() > 0) inp.read() } catch (_: Exception) {}
 
                 out.write((cmd + "\r").toByteArray())
                 out.flush()
@@ -235,20 +228,14 @@ object ObdManager {
                         val n = inp.read(buf, 0, toRead)
                         for (i in 0 until n) {
                             val ch = buf[i].toInt().toChar()
-                            if (ch == '>') {
-                                foundPrompt = true
-                                break
-                            }
+                            if (ch == '>') { foundPrompt = true; break }
                             sb.append(ch)
                         }
                     } else {
                         Thread.sleep(4)
                     }
                 }
-                sb.toString().uppercase()
-                    .replace("\r", "")
-                    .replace("\n", "")
-                    .replace(" ", "")
+                sb.toString().uppercase().replace("\r", "").replace("\n", "").replace(" ", "")
             } catch (e: Exception) { "" }
         }
     }
@@ -262,15 +249,10 @@ object ObdManager {
         return IntArray(len) { i -> hex.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: 0 }
     }
 
-    // === МУЛЬТИ-PID ПАРСЕР ===
-    // Ответ: "410C1AF8410D3241057B410B65411133410680" — идём токенами
     private fun parseMultiPidResponse(resp: String) {
         var i = 0
         while (i + 4 <= resp.length) {
-            if (resp.substring(i, i + 2) != "41") {
-                i += 2
-                continue
-            }
+            if (resp.substring(i, i + 2) != "41") { i += 2; continue }
             val pid = resp.substring(i + 2, i + 4)
             val dataLen = pidDataLen(pid)
             if (dataLen == 0) { i += 2; continue }
@@ -307,14 +289,23 @@ object ObdManager {
         }
     }
 
-    // === ОСНОВНОЙ ЦИКЛ ОПРОСА ===
+    private fun parseMil(resp: String) {
+        val idx = resp.indexOf("4101")
+        if (idx < 0) return
+        val hex = resp.substring(idx + 4).filter { it in '0'..'9' || it in 'A'..'F' }
+        if (hex.length >= 2) {
+            val a = hex.substring(0, 2).toIntOrNull(16) ?: return
+            milOn = (a and 0x80) != 0
+            dtcCount = a and 0x7F
+        }
+    }
+
     private fun startPolling(ctx: Context) {
         Thread {
             var lastTripTime = System.currentTimeMillis()
             var lastSpeed = 0.0
             var cycleCount = 0
 
-            // Автопроверка поддержки мульти-PID (2 батча)
             val testBatch1 = rawCmd("01 0C 0D 05 0B 11 06", 800)
             val testBatch2 = rawCmd("01 07 04 0E 0F 14", 800)
             var useMultiBatch1 = testBatch1.contains("410C") && testBatch1.contains("410D")
@@ -326,16 +317,10 @@ object ObdManager {
                 try {
                     cycleCount++
 
-                    // --- БАТЧ 1: RPM, Speed, Coolant, MAP, TPS, STFT ---
                     if (useMultiBatch1) {
                         val r1 = rawCmd("01 0C 0D 05 0B 11 06", 400)
-                        if (r1.contains("41")) {
-                            parseMultiPidResponse(r1)
-                            multiFail1 = 0
-                        } else {
-                            multiFail1++
-                            if (multiFail1 > 8) useMultiBatch1 = false
-                        }
+                        if (r1.contains("41")) { parseMultiPidResponse(r1); multiFail1 = 0 }
+                        else { multiFail1++; if (multiFail1 > 8) useMultiBatch1 = false }
                     } else {
                         val rRpm = readPid("010C", "410C", 2)
                         if (rRpm != null) rpm = (rRpm[0] * 256 + rRpm[1]) / 4.0
@@ -351,16 +336,10 @@ object ObdManager {
                         if (rStft != null) stft = (rStft[0] - 128) * 100.0 / 128.0
                     }
 
-                    // --- БАТЧ 2: LTFT, Load, Timing, IAT, O2 ---
                     if (useMultiBatch2) {
                         val r2 = rawCmd("01 07 04 0E 0F 14", 400)
-                        if (r2.contains("41")) {
-                            parseMultiPidResponse(r2)
-                            multiFail2 = 0
-                        } else {
-                            multiFail2++
-                            if (multiFail2 > 8) useMultiBatch2 = false
-                        }
+                        if (r2.contains("41")) { parseMultiPidResponse(r2); multiFail2 = 0 }
+                        else { multiFail2++; if (multiFail2 > 8) useMultiBatch2 = false }
                     } else {
                         val rLtft = readPid("0107", "4107", 1)
                         if (rLtft != null) ltft = (rLtft[0] - 128) * 100.0 / 128.0
@@ -374,7 +353,11 @@ object ObdManager {
                         if (rO2 != null) o2Volt = rO2[0] / 200.0
                     }
 
-                    // --- Напряжение АКБ: раз в 20 циклов (экономия запроса) ---
+                    if (cycleCount % 10 == 5) {
+                        val milResp = rawCmd("0101", 400)
+                        parseMil(milResp)
+                    }
+
                     if (cycleCount % 20 == 1) {
                         rawCmd("ATRV").replace("V", "").toDoubleOrNull()?.let { batteryV = it }
                     }
@@ -423,6 +406,12 @@ object ObdManager {
         injectionMs = if (running && injectorMgPerMs > 0.1) {
             (fuelPerCylMg * fuelCorr / injectorMgPerMs).coerceIn(0.5, 20.0)
         } else 0.0
+
+        // Duty cycle форсунки (%) = время впрыска / период цикла
+        dutyCycle = if (rpm > 1.0) (injectionMs / (120000.0 / rpm)) * 100.0 else 0.0
+
+        // Топливная смесь для индикатора (-1 бедная .. +1 богатая)
+        mixture = ((o2Volt - 0.45) / 0.45).coerceIn(-1.0, 1.0)
 
         enrichFlag = running && (loadPct > 75.0 || tps > 65.0 || (coolant < 40.0 && rpm > 1200.0))
 
@@ -543,6 +532,7 @@ object ObdManager {
             val codes = parseKwpDtc(resp, sid)
             dtcList.clear()
             dtcList.addAll(codes)
+            milOn = codes.isNotEmpty() || dtcCount > 0
             dtcResultText = if (codes.isEmpty()) {
                 if (mode == 3) "Сохранённые ошибки: ошибок нет" else "Ожидающие ошибки: ошибок нет"
             } else {
@@ -595,6 +585,8 @@ object ObdManager {
         if (!elmConnected) return
         Thread {
             val r = rawCmd("04", 2500)
+            milOn = false
+            dtcCount = 0
             Thread.sleep(300)
             readDtc(3)
             dtcResultText = "Ошибки сброшены (ответ: $r)\n\n$dtcResultText"
