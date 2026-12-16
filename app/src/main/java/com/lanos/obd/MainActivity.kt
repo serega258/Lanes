@@ -26,7 +26,6 @@ class MainActivity : Activity() {
     private var currentScreen = "home"
     private var savedMac = ""
 
-    // Ссылки для быстрого обновления без пересоздания экранов
     private var dashboardView: DashboardView? = null
     private var currentChart: ChartView? = null
     private var dashRpmGauge: GaugeView? = null
@@ -269,7 +268,6 @@ class MainActivity : Activity() {
         homeStatusView?.setTextColor(if (ObdManager.ecuConnected) Color.parseColor("#00E676") else Color.parseColor("#FFB300"))
     }
 
-    // === ГЛАВНЫЙ ЭКРАН ===
     private fun renderHome() {
         currentScreen = "home"
         setPortrait()
@@ -284,7 +282,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Lanos OBD Scanner — 1.5 8V Euro-3"))
+        root.addView(makeTopBar("Lanos MR-140 Paulus Euro-2"))
 
         val scroll = ScrollView(this)
         val content = LinearLayout(this)
@@ -402,7 +400,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // === ЩИТОК (ЛАНДШАФТ) ===
     private fun renderDashboard() {
         currentScreen = "dashboard"
         setLandscape()
@@ -410,7 +407,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.parseColor("#2E2E2E"))
-        root.addView(makeTopBar("Щиток (OpenDiag стиль)", {
+        root.addView(makeTopBar("Щиток (MR-140 Paulus Euro-2)", {
             dashboardView = null
             renderHome()
         }))
@@ -424,7 +421,6 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ПАРАМЕТРЫ (OPENDIAG) ===
     private fun renderOpenDiag() {
         currentScreen = "opendiag"
         setPortrait()
@@ -432,7 +428,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Параметры ЭБУ (OpenDiag)", { renderHome() }))
+        root.addView(makeTopBar("Параметры ЭБУ (Paulus Euro-2)", { renderHome() }))
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
@@ -497,7 +493,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // === СИНЯЯ ПАНЕЛЬ ПРИБОРОВ ===
     private fun renderDash() {
         currentScreen = "dash"
         setPortrait()
@@ -559,7 +554,6 @@ class MainActivity : Activity() {
         dashSpeedValue?.text = ObdManager.speed.toInt().toString()
     }
 
-    // === ВИДЖЕТЫ 2×3 ===
     private fun renderWidgets() {
         currentScreen = "widgets"
         setPortrait()
@@ -568,7 +562,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         val rec = if (ObdManager.isLogging) "REC ●" else "REC"
-        root.addView(makeTopBar("Виджеты (Ланос)", { renderHome() }, rec, { renderLogging() }))
+        root.addView(makeTopBar("Виджеты (Paulus Euro-2)", { renderHome() }, rec, { renderLogging() }))
 
         val grid = GridLayout(this)
         grid.columnCount = 2
@@ -627,7 +621,6 @@ class MainActivity : Activity() {
         widgetGauges[5].value = ObdManager.mapKpa.toFloat()
     }
 
-    // === ВСЕ ДАТЧИКИ ===
     private fun buildSensorRows(): List<Triple<String, String, String>> = listOf(
         Triple("rpm", "Обороты двигателя", "${ObdManager.rpm.toInt()} rpm"),
         Triple("rpm", "Обороты двигателя x1000", String.format(Locale.US, "%.2f rpm", ObdManager.rpm / 1000.0)),
@@ -670,7 +663,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Все датчики (Lanos 1.5 8V)", { renderHome() }, "Обновить") { updateSensorsLive() })
+        root.addView(makeTopBar("Все датчики (MR-140 Euro-2)", { renderHome() }, "Обновить") { updateSensorsLive() })
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
@@ -699,7 +692,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // === ГРАФИКИ ===
     private fun renderGraphs() {
         currentScreen = "graphs"
         setPortrait()
@@ -736,14 +728,13 @@ class MainActivity : Activity() {
         chart.invalidate()
     }
 
-    // === ОШИБКИ ===
     private fun renderDtc() {
         currentScreen = "dtc"
         setPortrait()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Ошибки (DTC) — Ланос", { renderHome() }))
+        root.addView(makeTopBar("Ошибки (DTC) — Ланос MR-140", { renderHome() }))
 
         val btnRead = Button(this).apply {
             text = "Считать сохранённые ошибки (Mode 03)"
@@ -776,14 +767,13 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === МОНИТОРИНГ ЭБУ ===
     private fun renderMode06() {
         currentScreen = "mode06"
         setPortrait()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Мониторинг ЭБУ", { renderHome() }))
+        root.addView(makeTopBar("Мониторинг ЭБУ (Euro-2)", { renderHome() }))
 
         val scroll = ScrollView(this)
         val tv = TextView(this)
@@ -797,7 +787,6 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ИДЕНТИФИКАТОРЫ ЭБУ ===
     private fun renderEcuInfo() {
         currentScreen = "ecuinfo"
         setPortrait()
@@ -815,7 +804,6 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ЗАМЕР РАЗГОНА ===
     private fun renderAccel() {
         currentScreen = "accel"
         setPortrait()
@@ -841,7 +829,6 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === СТАТИСТИКА ===
     private fun renderStats() {
         currentScreen = "stats"
         setPortrait()
@@ -901,7 +888,7 @@ class MainActivity : Activity() {
         content.addView(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)))
 
         val tvNote = TextView(this).apply {
-            text = "Профиль: Chevrolet Lanos 1.5 8V Euro-3, бак ${ObdManager.tankLiters.toInt()} л, расчёт по ДАД+ДТВ"
+            text = "Профиль: Chevrolet Lanos MR-140 (Paulus Euro-2), бак ${ObdManager.tankLiters.toInt()} л, ДАД+ДТВ"
             setTextColor(textGrey); textSize = 13f; setPadding(dp(6), dp(8), dp(6), dp(8))
         }
         content.addView(tvNote)
@@ -910,7 +897,6 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ЗАПИСЬ ДАННЫХ ===
     private fun renderLogging() {
         currentScreen = "logging"
         setPortrait()
@@ -920,7 +906,7 @@ class MainActivity : Activity() {
         root.addView(makeTopBar("Запись данных (CSV)", { renderHome() }))
 
         val status = TextView(this).apply {
-            text = if (ObdManager.isLogging) "● Идёт запись параметров Ланос..." else "Запись остановлена"
+            text = if (ObdManager.isLogging) "● Идёт запись параметров MR-140..." else "Запись остановлена"
             setTextColor(if (ObdManager.isLogging) Color.RED else textWhite)
             textSize = 18f
             setPadding(dp(16), dp(20), dp(16), dp(20))
@@ -939,14 +925,13 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === НАСТРОЙКИ ===
     private fun renderSettings() {
         currentScreen = "settings"
         setPortrait()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Настройки (Lanos)", { renderHome() }))
+        root.addView(makeTopBar("Настройки (Lanos Paulus Euro-2)", { renderHome() }))
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
@@ -955,6 +940,7 @@ class MainActivity : Activity() {
         list.addView(makeRow("Адаптер OBDII ELM327", "Bluetooth (SPP, v1.5)") { chooseBluetoothDevice() })
         list.addView(makeRow("Выбрать устройство", if (savedMac.isEmpty()) "Не выбрано" else savedMac) { chooseBluetoothDevice() })
         list.addView(makeRow("Протокол ЭБУ", "KWP2000 / ISO 14230-4 (Auto)"))
+        list.addView(makeRow("ЭБУ / прошивка", "MR-140 / Paulus Euro-2"))
         list.addView(makeRow("Объем топливного бака (л)", ObdManager.tankLiters.toInt().toString()) {
             editNumber("Объем бака (л)", ObdManager.tankLiters) { v ->
                 ObdManager.tankLiters = v; ObdManager.savePrefs(this); renderSettings()
@@ -967,7 +953,7 @@ class MainActivity : Activity() {
         })
         list.addView(makeRow("Количество цилиндров", "4"))
         list.addView(makeRow("Метод расчета наддува", "по ДАД + ДТВ (Ланос)"))
-        list.addView(makeRow("Метод расчета расхода", "по ДАД + ДТВ (Speed Density)"))
+        list.addView(makeRow("Метод расчета расхода", "ДАД + ДТВ (Euro-2 Paulus)"))
         list.addView(makeRow("Цена топлива за 1 литр", String.format(Locale.US, "%.2f", ObdManager.fuelPrice)) {
             editNumber("Цена за 1 л", ObdManager.fuelPrice) { v ->
                 ObdManager.fuelPrice = v; ObdManager.savePrefs(this); renderSettings()
@@ -975,6 +961,11 @@ class MainActivity : Activity() {
         })
         list.addView(makeRow("Тип топлива", "Бензин (АИ-95)"))
         list.addView(makeRow("Стехиометрическое AFR", ObdManager.afrStoich.toString()))
+        list.addView(makeRow("AFR мощностного режима", ObdManager.afrPower.toString()) {
+            editNumber("AFR под нагрузкой (Paulus)", ObdManager.afrPower) { v ->
+                ObdManager.afrPower = v; ObdManager.savePrefs(this); renderSettings()
+            }
+        })
         list.addView(makeRow("Коэффициент коррекции скорости", ObdManager.speedCorr.toString()) {
             editNumber("Коррекция скорости", ObdManager.speedCorr) { v ->
                 ObdManager.speedCorr = v; ObdManager.savePrefs(this); renderSettings()
@@ -984,8 +975,8 @@ class MainActivity : Activity() {
             ObdManager.resetStats(this); renderSettings()
         })
         list.addView(makeRow("Единицы измерения", "Метрические (км, л/100km, кПа, °C, hp, Nm)"))
-        list.addView(makeRow("Ошибки DTC", "KWP2000, скрыть незавершённые: ВКЛ"))
-        list.addView(makeRow("Профиль автомобиля", "Chevrolet Lanos 1.5 8V Euro-3 2008"))
+        list.addView(makeRow("Ошибки DTC", "KWP2000, MR-140 Euro-2"))
+        list.addView(makeRow("Профиль автомобиля", "Chevrolet Lanos 1.5 8V / MR-140 / Paulus Euro-2"))
 
         scroll.addView(list)
         root.addView(scroll)
