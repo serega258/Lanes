@@ -107,6 +107,9 @@ object ObdManager {
     private var listener: (() -> Unit)? = null
     private var uiTick = 0
 
+    // Флаг однократной инициализации адаптера (ускоряет переподключение)
+    @Volatile private var adapterInitialized = false
+
     fun setListener(l: () -> Unit) { listener = l }
 
     fun notifyUi() {
@@ -152,19 +155,33 @@ object ObdManager {
                 output = socket?.outputStream
                 elmConnected = true
 
-                rawCmd("ATZ", 1500)
-                rawCmd("ATE0")
-                rawCmd("ATL0")
-                rawCmd("ATH0")
-                rawCmd("ATSP0")
+                // === БЫСТРАЯ ИНИЦИАЛИЗАЦИЯ АДАПТЕРА ===
+                // ATZ делаем только при первом подключении за сессию (экономит ~1 сек)
+                if (!adapterInitialized) {
+                    rawCmd("ATZ", 1200)
+                    adapterInitialized = true
+                }
+                rawCmd("ATE0")     // echo off
+                rawCmd("ATL0")     // linefeeds off
+                rawCmd("ATH0")     // headers off (компактнее ответ)
+                rawCmd("ATAT2")    // aggressive timing — быстрее
+                rawCmd("ATST32")   // timeout 50 мс (быстрее реагирует)
 
-                val test = rawCmd("0100", 2000)
+                // Протокол: сначала пробуем KWP2000 fast init (для Ланоса), при отказе — auto
+                rawCmd("ATSP5")
+                var test = rawCmd("0100", 2000)
+                if (!test.contains("41") && !test.contains("40")) {
+                    rawCmd("ATSP0")
+                    test = rawCmd("0100", 2000)
+                }
                 ecuConnected = test.contains("41") || test.contains("40")
+
                 val dpn = rawCmd("ATDPN").replace("A", "").replace("\r", "").replace("\n", "").trim()
                 protocolName = when (dpn) {
-                    "3", "5" -> "KWP2000 / ISO 9141 (Ланос Euro-3)"
+                    "3" -> "ISO 9141-2 (KWP slow)"
+                    "5" -> "ISO 14230-4 (KWP2000 fast) — Ланос Euro-3"
                     "6", "7", "8", "9" -> "CAN"
-                    else -> if (dpn.isNotEmpty()) "Режим $dpn (KWP2000)" else "KWP2000 Auto"
+                    else -> "KWP2000 / ISO 14230-4"
                 }
                 batteryV = rawCmd("ATRV").replace("V", "").replace("\r", "").replace("\n", "").toDoubleOrNull() ?: 12.4
                 statusLine = if (ecuConnected) "Подключено к ЭБУ Ланос" else "ELM подключен, ЭБУ не отвечает"
@@ -191,27 +208,47 @@ object ObdManager {
         notifyUi()
     }
 
-    private fun rawCmd(cmd: String, timeoutMs: Long = 700): String {
+    // === БЫСТРЫЙ ОБМЕН: буферное чтение + ожидание '>' ===
+    private fun rawCmd(cmd: String, timeoutMs: Long = 500): String {
         synchronized(lock) {
             return try {
                 val out = output ?: return ""
                 val inp = input ?: return ""
+
+                // Очистить устаревшие данные из входного буфера
+                try {
+                    while (inp.available() > 0) inp.read()
+                } catch (_: Exception) {}
+
                 out.write((cmd + "\r").toByteArray())
                 out.flush()
-                val sb = StringBuilder()
+
+                val buf = ByteArray(512)
+                val sb = StringBuilder(128)
                 val start = System.currentTimeMillis()
-                while (System.currentTimeMillis() - start < timeoutMs) {
-                    if (inp.available() > 0) {
-                        val b = inp.read()
-                        if (b < 0) break
-                        val ch = b.toChar()
-                        sb.append(ch)
-                        if (ch == '>') break
+                var foundPrompt = false
+
+                while (!foundPrompt && System.currentTimeMillis() - start < timeoutMs) {
+                    val avail = try { inp.available() } catch (_: Exception) { 0 }
+                    if (avail > 0) {
+                        val toRead = if (avail < buf.size) avail else buf.size
+                        val n = inp.read(buf, 0, toRead)
+                        for (i in 0 until n) {
+                            val ch = buf[i].toInt().toChar()
+                            if (ch == '>') {
+                                foundPrompt = true
+                                break
+                            }
+                            sb.append(ch)
+                        }
                     } else {
-                        Thread.sleep(10)
+                        Thread.sleep(4)
                     }
                 }
-                sb.toString().uppercase().replace("\r", "").replace("\n", "").replace(" ", "")
+                sb.toString().uppercase()
+                    .replace("\r", "")
+                    .replace("\n", "")
+                    .replace(" ", "")
             } catch (e: Exception) { "" }
         }
     }
@@ -225,53 +262,129 @@ object ObdManager {
         return IntArray(len) { i -> hex.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: 0 }
     }
 
+    // === МУЛЬТИ-PID ПАРСЕР ===
+    // Ответ: "410C1AF8410D3241057B410B65411133410680" — идём токенами
+    private fun parseMultiPidResponse(resp: String) {
+        var i = 0
+        while (i + 4 <= resp.length) {
+            if (resp.substring(i, i + 2) != "41") {
+                i += 2
+                continue
+            }
+            val pid = resp.substring(i + 2, i + 4)
+            val dataLen = pidDataLen(pid)
+            if (dataLen == 0) { i += 2; continue }
+            if (i + 4 + dataLen * 2 > resp.length) break
+            val dataHex = resp.substring(i + 4, i + 4 + dataLen * 2)
+            applyPid(pid, dataHex)
+            i += 4 + dataLen * 2
+        }
+    }
+
+    private fun pidDataLen(pid: String): Int = when (pid) {
+        "04", "05", "06", "07", "0B", "0D", "0E", "0F", "11" -> 1
+        "0C", "14" -> 2
+        else -> 0
+    }
+
+    private fun applyPid(pid: String, hex: String) {
+        when (pid) {
+            "0C" -> {
+                val a = hex.substring(0, 2).toIntOrNull(16) ?: return
+                val b = hex.substring(2, 4).toIntOrNull(16) ?: return
+                rpm = (a * 256 + b) / 4.0
+            }
+            "0D" -> speed = (hex.substring(0, 2).toIntOrNull(16) ?: return) * speedCorr
+            "05" -> coolant = ((hex.substring(0, 2).toIntOrNull(16) ?: return) - 40).toDouble()
+            "0B" -> mapKpa = (hex.substring(0, 2).toIntOrNull(16) ?: return).toDouble()
+            "11" -> tps = (hex.substring(0, 2).toIntOrNull(16) ?: return) * 100.0 / 255.0
+            "06" -> stft = ((hex.substring(0, 2).toIntOrNull(16) ?: return) - 128) * 100.0 / 128.0
+            "07" -> ltft = ((hex.substring(0, 2).toIntOrNull(16) ?: return) - 128) * 100.0 / 128.0
+            "04" -> loadPct = (hex.substring(0, 2).toIntOrNull(16) ?: return) * 100.0 / 255.0
+            "0E" -> timing = (hex.substring(0, 2).toIntOrNull(16) ?: return) / 2.0 - 64.0
+            "0F" -> iat = ((hex.substring(0, 2).toIntOrNull(16) ?: return) - 40).toDouble()
+            "14" -> o2Volt = (hex.substring(0, 2).toIntOrNull(16) ?: return) / 200.0
+        }
+    }
+
+    // === ОСНОВНОЙ ЦИКЛ ОПРОСА ===
     private fun startPolling(ctx: Context) {
         Thread {
             var lastTripTime = System.currentTimeMillis()
             var lastSpeed = 0.0
+            var cycleCount = 0
+
+            // Автопроверка поддержки мульти-PID (2 батча)
+            val testBatch1 = rawCmd("01 0C 0D 05 0B 11 06", 800)
+            val testBatch2 = rawCmd("01 07 04 0E 0F 14", 800)
+            var useMultiBatch1 = testBatch1.contains("410C") && testBatch1.contains("410D")
+            var useMultiBatch2 = testBatch2.contains("4104") || testBatch2.contains("410E")
+            var multiFail1 = 0
+            var multiFail2 = 0
+
             while (elmConnected) {
                 try {
-                    val rRpm = readPid("010C", "410C", 2)
-                    if (rRpm != null) rpm = (rRpm[0] * 256 + rRpm[1]) / 4.0
+                    cycleCount++
 
-                    val rSpd = readPid("010D", "410D", 1)
-                    if (rSpd != null) speed = rSpd[0] * speedCorr
+                    // --- БАТЧ 1: RPM, Speed, Coolant, MAP, TPS, STFT ---
+                    if (useMultiBatch1) {
+                        val r1 = rawCmd("01 0C 0D 05 0B 11 06", 400)
+                        if (r1.contains("41")) {
+                            parseMultiPidResponse(r1)
+                            multiFail1 = 0
+                        } else {
+                            multiFail1++
+                            if (multiFail1 > 8) useMultiBatch1 = false
+                        }
+                    } else {
+                        val rRpm = readPid("010C", "410C", 2)
+                        if (rRpm != null) rpm = (rRpm[0] * 256 + rRpm[1]) / 4.0
+                        val rSpd = readPid("010D", "410D", 1)
+                        if (rSpd != null) speed = rSpd[0] * speedCorr
+                        val rMap = readPid("010B", "410B", 1)
+                        if (rMap != null) mapKpa = rMap[0].toDouble()
+                        val rTps = readPid("0111", "4111", 1)
+                        if (rTps != null) tps = rTps[0] * 100.0 / 255.0
+                        val rCool = readPid("0105", "4105", 1)
+                        if (rCool != null) coolant = (rCool[0] - 40).toDouble()
+                        val rStft = readPid("0106", "4106", 1)
+                        if (rStft != null) stft = (rStft[0] - 128) * 100.0 / 128.0
+                    }
 
-                    val rMap = readPid("010B", "410B", 1)
-                    if (rMap != null) mapKpa = rMap[0].toDouble()
+                    // --- БАТЧ 2: LTFT, Load, Timing, IAT, O2 ---
+                    if (useMultiBatch2) {
+                        val r2 = rawCmd("01 07 04 0E 0F 14", 400)
+                        if (r2.contains("41")) {
+                            parseMultiPidResponse(r2)
+                            multiFail2 = 0
+                        } else {
+                            multiFail2++
+                            if (multiFail2 > 8) useMultiBatch2 = false
+                        }
+                    } else {
+                        val rLtft = readPid("0107", "4107", 1)
+                        if (rLtft != null) ltft = (rLtft[0] - 128) * 100.0 / 128.0
+                        val rLoad = readPid("0104", "4104", 1)
+                        if (rLoad != null) loadPct = rLoad[0] * 100.0 / 255.0
+                        val rTim = readPid("010E", "410E", 1)
+                        if (rTim != null) timing = rTim[0] / 2.0 - 64.0
+                        val rIat = readPid("010F", "410F", 1)
+                        if (rIat != null) iat = (rIat[0] - 40).toDouble()
+                        val rO2 = readPid("0114", "4114", 2)
+                        if (rO2 != null) o2Volt = rO2[0] / 200.0
+                    }
 
-                    val rTps = readPid("0111", "4111", 1)
-                    if (rTps != null) tps = rTps[0] * 100.0 / 255.0
-
-                    val rCool = readPid("0105", "4105", 1)
-                    if (rCool != null) coolant = (rCool[0] - 40).toDouble()
-
-                    val rIat = readPid("010F", "410F", 1)
-                    if (rIat != null) iat = (rIat[0] - 40).toDouble()
-
-                    val rStft = readPid("0106", "4106", 1)
-                    if (rStft != null) stft = (rStft[0] - 128) * 100.0 / 128.0
-
-                    val rLtft = readPid("0107", "4107", 1)
-                    if (rLtft != null) ltft = (rLtft[0] - 128) * 100.0 / 128.0
-
-                    val rLoad = readPid("0104", "4104", 1)
-                    if (rLoad != null) loadPct = rLoad[0] * 100.0 / 255.0
-
-                    val rTim = readPid("010E", "410E", 1)
-                    if (rTim != null) timing = rTim[0] / 2.0 - 64.0
-
-                    val rO2 = readPid("0114", "4114", 2)
-                    if (rO2 != null) o2Volt = rO2[0] / 200.0
-
-                    rawCmd("ATRV").replace("V", "").toDoubleOrNull()?.let { batteryV = it }
+                    // --- Напряжение АКБ: раз в 20 циклов (экономия запроса) ---
+                    if (cycleCount % 20 == 1) {
+                        rawCmd("ATRV").replace("V", "").toDoubleOrNull()?.let { batteryV = it }
+                    }
 
                     calculateDerived(ctx, lastTripTime, lastSpeed)
                     lastTripTime = System.currentTimeMillis()
                     lastSpeed = speed
                     notifyUi()
                 } catch (_: Exception) {}
-                Thread.sleep(120)
+                Thread.sleep(20)
             }
         }.start()
     }
