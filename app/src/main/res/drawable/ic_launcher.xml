@@ -4,26 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Белый скруглённый квадрат -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M22,6 h64 a16,16 0 0 1 16,16 v64 a16,16 0 0 1 -16,16 h-64 a16,16 0 0 1 -16,-16 v-64 a16,16 0 0 1 16,-16 z" />
-
-    <!-- Адаптер ELM327 внутри -->
-    <path android:fillColor="#1A000000" android:pathData="M26,76 Q54,88 84,72 Q58,80 26,76 Z" />
-    <path android:fillColor="#64B5F6" android:fillAlpha="0.85" android:pathData="M24,40 L66,26 L84,34 L42,48 Z" />
-    <path android:fillColor="#CFD8DC" android:pathData="M29,39 L64,29 L78,35 L43,45 Z" />
-    <path android:fillColor="#ECEFF1" android:pathData="M36,38 L60,31 L70,35 L46,42 Z" />
-    <path android:fillColor="#1565C0" android:pathData="M24,40 L42,48 L42,70 L24,60 Z" />
-    <path android:fillColor="#29B6F6" android:fillAlpha="0.88" android:pathData="M42,48 L84,34 L84,56 L42,70 Z" />
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.92" android:pathData="M46,47 L55,44 L57,53 L48,56 Z" />
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.92" android:pathData="M58,43 L67,40 L69,49 L60,52 Z" />
-    <path android:fillColor="#E3F2FD" android:fillAlpha="0.95" android:pathData="M70,39 L77,37 L79,45 L72,47 Z" />
-    <path android:strokeColor="#80E1F5FF" android:strokeWidth="1.5" android:fillColor="#00000000" android:pathData="M25,41 L42,49 L83,35" />
-    <path android:fillColor="#0D47A1" android:pathData="M28,62 L74,48 L78,64 L34,80 Z" />
-    <path android:fillColor="#082247" android:pathData="M32,64 L70,53 L73,62 L37,75 Z" />
-    <path android:fillColor="#E3F2FD" android:pathData="M36,65 L54,60 L55,63 L37,68 Z" />
-    <path android:fillColor="#90CAF9" android:pathData="M38,69 L56,64 L57,67 L39,72 Z" />
-    <path android:strokeColor="#0D47A1" android:strokeWidth="1.2" android:fillColor="#00000000" android:pathData="M24,40 L42,48 L84,34 L84,56 L42,70 L24,60 Z" />
+    <path android:fillColor="#1A1A1A" android:pathData="M0,0h108v108h-108z"/>
+    <path android:fillColor="#FFD600" android:pathData="M54,14 L94,54 L54,94 L14,54 Z"/>
+    <path android:fillColor="#000000" android:pathData="M57,28 L39,56 L50,56 L44,80 L67,48 L55,48 Z"/>
 </vector>
