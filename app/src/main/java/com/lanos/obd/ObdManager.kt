@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -64,21 +65,21 @@ object ObdManager {
     @Volatile var idleFlag = false
     @Volatile var enrichFlag = false
 
-    @Volatile var distTripKm = 431.14
-    @Volatile var distTotalKm = 93.08
-    @Volatile var fuelUsedTripL = 71.55
-    @Volatile var fuelUsedTotalL = 7.85
+    @Volatile var distTripKm = 0.0
+    @Volatile var distTotalKm = 0.0
+    @Volatile var fuelUsedTripL = 0.0
+    @Volatile var fuelUsedTotalL = 0.0
     @Volatile var instantLph = 0.0
     @Volatile var instantL100 = 0.0
-    @Volatile var avgL100 = 16.6
-    @Volatile var avgL100Total = 8.43
-    @Volatile var avgSpeedKmh = 42.7
-    @Volatile var costTrip = 72.25
-    @Volatile var costTotal = 7.74
+    @Volatile var avgL100 = 0.0
+    @Volatile var avgL100Total = 0.0
+    @Volatile var avgSpeedKmh = 0.0
+    @Volatile var costTrip = 0.0
+    @Volatile var costTotal = 0.0
     @Volatile var accelG = 0.0
     @Volatile var powerHp = 0.0
     @Volatile var boostBar = 0.0
-    @Volatile var engineHours = 2.2
+    @Volatile var engineHours = 0.0
 
     val accelTimes = LinkedHashMap<String, String>().apply {
         put("0-20", "00:00.000"); put("0-30", "00:00.000")
@@ -107,15 +108,15 @@ object ObdManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var listener: (() -> Unit)? = null
-    private var uiTick = 0
-
+    private var lastUiPostTime = 0L
     @Volatile private var adapterInitialized = false
 
     fun setListener(l: () -> Unit) { listener = l }
 
     fun notifyUi() {
-        uiTick++
-        if (uiTick % 3 == 0 || !elmConnected) {
+        val now = SystemClock.elapsedRealtime()
+        if (!elmConnected || now - lastUiPostTime >= 45L) {
+            lastUiPostTime = now
             mainHandler.post { listener?.invoke() }
         }
     }
@@ -157,20 +158,21 @@ object ObdManager {
                 elmConnected = true
 
                 if (!adapterInitialized) {
-                    rawCmd("ATZ", 1200)
+                    rawCmd("ATZ", 1500)
                     adapterInitialized = true
                 }
                 rawCmd("ATE0")
                 rawCmd("ATL0")
                 rawCmd("ATH0")
+                rawCmd("ATS0")
                 rawCmd("ATAT2")
-                rawCmd("ATST32")
+                rawCmd("ATST20")
 
                 rawCmd("ATSP5")
-                var test = rawCmd("0100", 2000)
+                var test = rawCmd("0100", 1200)
                 if (!test.contains("41") && !test.contains("40")) {
                     rawCmd("ATSP0")
-                    test = rawCmd("0100", 2000)
+                    test = rawCmd("0100", 1200)
                 }
                 ecuConnected = test.contains("41") || test.contains("40")
 
@@ -206,36 +208,51 @@ object ObdManager {
         notifyUi()
     }
 
-    private fun rawCmd(cmd: String, timeoutMs: Long = 500): String {
+    private fun rawCmd(cmd: String, timeoutMs: Long = 300): String {
         synchronized(lock) {
             return try {
                 val out = output ?: return ""
                 val inp = input ?: return ""
-                try { while (inp.available() > 0) inp.read() } catch (_: Exception) {}
+
+                val flushBuf = ByteArray(256)
+                try {
+                    var avail = inp.available()
+                    while (avail > 0) {
+                        val r = inp.read(flushBuf, 0, minOf(avail, flushBuf.size))
+                        if (r <= 0) break
+                        avail = inp.available()
+                    }
+                } catch (_: Exception) {}
 
                 out.write((cmd + "\r").toByteArray())
                 out.flush()
 
                 val buf = ByteArray(512)
-                val sb = StringBuilder(128)
-                val start = System.currentTimeMillis()
+                val sb = StringBuilder(96)
+                val start = SystemClock.elapsedRealtime()
                 var foundPrompt = false
 
-                while (!foundPrompt && System.currentTimeMillis() - start < timeoutMs) {
+                while (!foundPrompt && SystemClock.elapsedRealtime() - start < timeoutMs) {
                     val avail = try { inp.available() } catch (_: Exception) { 0 }
                     if (avail > 0) {
                         val toRead = if (avail < buf.size) avail else buf.size
                         val n = inp.read(buf, 0, toRead)
                         for (i in 0 until n) {
                             val ch = buf[i].toInt().toChar()
-                            if (ch == '>') { foundPrompt = true; break }
+                            if (ch == '>') {
+                                foundPrompt = true
+                                break
+                            }
                             sb.append(ch)
                         }
                     } else {
-                        Thread.sleep(4)
+                        Thread.sleep(1)
                     }
                 }
-                sb.toString().uppercase().replace("\r", "").replace("\n", "").replace(" ", "")
+                sb.toString().uppercase()
+                    .replace("\r", "")
+                    .replace("\n", "")
+                    .replace(" ", "")
             } catch (e: Exception) { "" }
         }
     }
@@ -302,25 +319,34 @@ object ObdManager {
 
     private fun startPolling(ctx: Context) {
         Thread {
-            var lastTripTime = System.currentTimeMillis()
+            var lastTripTime = SystemClock.elapsedRealtime()
             var lastSpeed = 0.0
             var cycleCount = 0
 
-            val testBatch1 = rawCmd("01 0C 0D 05 0B 11 06", 800)
-            val testBatch2 = rawCmd("01 07 04 0E 0F 14", 800)
-            var useMultiBatch1 = testBatch1.contains("410C") && testBatch1.contains("410D")
-            var useMultiBatch2 = testBatch2.contains("4104") || testBatch2.contains("410E")
-            var multiFail1 = 0
-            var multiFail2 = 0
+            val testFast = rawCmd("01 0C 0D 0B 11", 600)
+            val testMid = rawCmd("01 05 06 07", 600)
+            val testSlow = rawCmd("01 04 0E 0F 14", 600)
+            var useMultiFast = testFast.contains("410C") && testFast.contains("410D")
+            var useMultiMid = testMid.contains("4105") || testMid.contains("4106")
+            var useMultiSlow = testSlow.contains("410E") || testSlow.contains("4104")
+            var failFast = 0
+            var failMid = 0
+            var failSlow = 0
 
             while (elmConnected) {
                 try {
                     cycleCount++
 
-                    if (useMultiBatch1) {
-                        val r1 = rawCmd("01 0C 0D 05 0B 11 06", 400)
-                        if (r1.contains("41")) { parseMultiPidResponse(r1); multiFail1 = 0 }
-                        else { multiFail1++; if (multiFail1 > 8) useMultiBatch1 = false }
+                    // Быстрый контур: RPM, Speed, MAP, TPS
+                    if (useMultiFast) {
+                        val r = rawCmd("01 0C 0D 0B 11", 250)
+                        if (r.contains("41")) {
+                            parseMultiPidResponse(r)
+                            failFast = 0
+                        } else {
+                            failFast++
+                            if (failFast > 5) useMultiFast = false
+                        }
                     } else {
                         val rRpm = readPid("010C", "410C", 2)
                         if (rRpm != null) rpm = (rRpm[0] * 256 + rRpm[1]) / 4.0
@@ -330,51 +356,73 @@ object ObdManager {
                         if (rMap != null) mapKpa = rMap[0].toDouble()
                         val rTps = readPid("0111", "4111", 1)
                         if (rTps != null) tps = rTps[0] * 100.0 / 255.0
-                        val rCool = readPid("0105", "4105", 1)
-                        if (rCool != null) coolant = (rCool[0] - 40).toDouble()
-                        val rStft = readPid("0106", "4106", 1)
-                        if (rStft != null) stft = (rStft[0] - 128) * 100.0 / 128.0
                     }
 
-                    if (useMultiBatch2) {
-                        val r2 = rawCmd("01 07 04 0E 0F 14", 400)
-                        if (r2.contains("41")) { parseMultiPidResponse(r2); multiFail2 = 0 }
-                        else { multiFail2++; if (multiFail2 > 8) useMultiBatch2 = false }
-                    } else {
-                        val rLtft = readPid("0107", "4107", 1)
-                        if (rLtft != null) ltft = (rLtft[0] - 128) * 100.0 / 128.0
-                        val rLoad = readPid("0104", "4104", 1)
-                        if (rLoad != null) loadPct = rLoad[0] * 100.0 / 255.0
-                        val rTim = readPid("010E", "410E", 1)
-                        if (rTim != null) timing = rTim[0] / 2.0 - 64.0
-                        val rIat = readPid("010F", "410F", 1)
-                        if (rIat != null) iat = (rIat[0] - 40).toDouble()
-                        val rO2 = readPid("0114", "4114", 2)
-                        if (rO2 != null) o2Volt = rO2[0] / 200.0
+                    // Средний контур (раз в 2 цикла): ОЖ, STFT, LTFT
+                    if (cycleCount % 2 == 0) {
+                        if (useMultiMid) {
+                            val r = rawCmd("01 05 06 07", 250)
+                            if (r.contains("41")) {
+                                parseMultiPidResponse(r)
+                                failMid = 0
+                            } else {
+                                failMid++
+                                if (failMid > 5) useMultiMid = false
+                            }
+                        } else {
+                            val rCool = readPid("0105", "4105", 1)
+                            if (rCool != null) coolant = (rCool[0] - 40).toDouble()
+                            val rStft = readPid("0106", "4106", 1)
+                            if (rStft != null) stft = (rStft[0] - 128) * 100.0 / 128.0
+                            val rLtft = readPid("0107", "4107", 1)
+                            if (rLtft != null) ltft = (rLtft[0] - 128) * 100.0 / 128.0
+                        }
                     }
 
-                    if (cycleCount % 10 == 5) {
-                        val milResp = rawCmd("0101", 400)
-                        parseMil(milResp)
+                    // Медленный контур (раз в 3 цикла): Нагрузка, УОЗ, ДТВ, Лямбда
+                    if (cycleCount % 3 == 0) {
+                        if (useMultiSlow) {
+                            val r = rawCmd("01 04 0E 0F 14", 250)
+                            if (r.contains("41")) {
+                                parseMultiPidResponse(r)
+                                failSlow = 0
+                            } else {
+                                failSlow++
+                                if (failSlow > 5) useMultiSlow = false
+                            }
+                        } else {
+                            val rLoad = readPid("0104", "4104", 1)
+                            if (rLoad != null) loadPct = rLoad[0] * 100.0 / 255.0
+                            val rTim = readPid("010E", "410E", 1)
+                            if (rTim != null) timing = rTim[0] / 2.0 - 64.0
+                            val rIat = readPid("010F", "410F", 1)
+                            if (rIat != null) iat = (rIat[0] - 40).toDouble()
+                            val rO2 = readPid("0114", "4114", 2)
+                            if (rO2 != null) o2Volt = rO2[0] / 200.0
+                        }
                     }
 
-                    if (cycleCount % 20 == 1) {
-                        rawCmd("ATRV").replace("V", "").toDoubleOrNull()?.let { batteryV = it }
+                    if (cycleCount % 45 == 5) {
+                        parseMil(rawCmd("0101", 300))
+                    }
+
+                    if (cycleCount % 35 == 1) {
+                        rawCmd("ATRV", 250).replace("V", "").toDoubleOrNull()?.let { batteryV = it }
                     }
 
                     calculateDerived(ctx, lastTripTime, lastSpeed)
-                    lastTripTime = System.currentTimeMillis()
+                    lastTripTime = SystemClock.elapsedRealtime()
                     lastSpeed = speed
                     notifyUi()
                 } catch (_: Exception) {}
-                Thread.sleep(20)
+                Thread.sleep(5)
             }
         }.start()
     }
 
     private fun calculateDerived(ctx: Context, lastTime: Long, prevSpeed: Double) {
-        val now = System.currentTimeMillis()
-        val dt = ((now - lastTime).coerceIn(50, 2000)) / 1000.0
+        val now = SystemClock.elapsedRealtime()
+        val dt = ((now - lastTime).coerceIn(40, 2000)) / 1000.0
 
         val running = rpm > 300.0
         val warm = coolant >= 70.0
@@ -407,12 +455,8 @@ object ObdManager {
             (fuelPerCylMg * fuelCorr / injectorMgPerMs).coerceIn(0.5, 20.0)
         } else 0.0
 
-        // Duty cycle форсунки (%) = время впрыска / период цикла
         dutyCycle = if (rpm > 1.0) (injectionMs / (120000.0 / rpm)) * 100.0 else 0.0
-
-        // Топливная смесь для индикатора (-1 бедная .. +1 богатая)
         mixture = ((o2Volt - 0.45) / 0.45).coerceIn(-1.0, 1.0)
-
         enrichFlag = running && (loadPct > 75.0 || tps > 65.0 || (coolant < 40.0 && rpm > 1200.0))
 
         instantL100 = if (speed > 3.0) (instantLph / speed) * 100.0 else 0.0
@@ -433,8 +477,8 @@ object ObdManager {
             engineHours += dt / 3600.0
             costTrip = fuelUsedTripL * fuelPrice
             costTotal = fuelUsedTotalL * fuelPrice
-            if (distTripKm > 1.0) avgL100 = (fuelUsedTripL / distTripKm) * 100.0
-            if (distTotalKm > 1.0) avgL100Total = (fuelUsedTotalL / distTotalKm) * 100.0
+            if (distTripKm > 0.2) avgL100 = (fuelUsedTripL / distTripKm) * 100.0
+            if (distTotalKm > 0.2) avgL100Total = (fuelUsedTotalL / distTotalKm) * 100.0
             if (engineHours > 0.001) avgSpeedKmh = distTripKm / engineHours
         }
 
@@ -452,7 +496,7 @@ object ObdManager {
     }
 
     private fun updateAccelTimers(spd: Double) {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (spd < 2.0) {
             accelRunStart = now
             t80 = 0L
