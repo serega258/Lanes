@@ -7,6 +7,7 @@ import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -24,7 +25,22 @@ class MainActivity : Activity() {
     private lateinit var container: FrameLayout
     private var currentScreen = "home"
     private var savedMac = ""
+
+    // Ссылки для быстрого обновления без пересоздания экранов
     private var dashboardView: DashboardView? = null
+    private var currentChart: ChartView? = null
+    private var dashRpmGauge: GaugeView? = null
+    private var dashCoolGauge: GaugeView? = null
+    private var dashSpeedValue: TextView? = null
+    private val widgetGauges = ArrayList<GaugeView>()
+    private val sensorHolders = ArrayList<SensorHolder>()
+    private val openDiagHolders = ArrayList<ParamHolder>()
+    private var homeElmVal: TextView? = null
+    private var homeEcuVal: TextView? = null
+    private var homeStatusView: TextView? = null
+
+    private data class SensorHolder(val key: String, val valueTv: TextView)
+    private data class ParamHolder(val index: Int, val valueTv: TextView)
 
     private val bgBlack = Color.parseColor("#000000")
     private val bgTopBar = Color.parseColor("#424242")
@@ -38,29 +54,60 @@ class MainActivity : Activity() {
         ObdManager.initPrefs(this)
         savedMac = getSharedPreferences("lanos_prefs", MODE_PRIVATE).getString("mac", "") ?: ""
 
+        if (savedInstanceState != null) {
+            currentScreen = savedInstanceState.getString("current_screen", "home") ?: "home"
+        }
+
         container = FrameLayout(this)
         container.setBackgroundColor(bgBlack)
         setContentView(container)
 
-        ObdManager.setListener {
-            when (currentScreen) {
-                "home" -> renderHome()
-                "dashboard" -> dashboardView?.invalidate()
-                "dash" -> renderDash()
-                "widgets" -> renderWidgets()
-                "sensors" -> renderSensors()
-                "graphs" -> renderGraphs()
-                "dtc" -> renderDtc()
-                "stats" -> renderStats()
-                "accel" -> renderAccel()
-                "mode06" -> renderMode06()
-                "ecuinfo" -> renderEcuInfo()
-                "logging" -> renderLogging()
-                "opendiag" -> renderOpenDiag()
-            }
-        }
+        ObdManager.setListener { onObdTick() }
         requestPermsIfNeeded()
-        renderHome()
+        openScreenByName(currentScreen)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("current_screen", currentScreen)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (currentScreen == "dashboard") {
+            dashboardView?.requestLayout()
+            dashboardView?.invalidate()
+        }
+    }
+
+    private fun openScreenByName(name: String) {
+        when (name) {
+            "dashboard" -> renderDashboard()
+            "opendiag" -> renderOpenDiag()
+            "dash" -> renderDash()
+            "widgets" -> renderWidgets()
+            "sensors" -> renderSensors()
+            "graphs" -> renderGraphs()
+            "dtc" -> renderDtc()
+            "stats" -> renderStats()
+            "accel" -> renderAccel()
+            "mode06" -> renderMode06()
+            "ecuinfo" -> renderEcuInfo()
+            "logging" -> renderLogging()
+            else -> renderHome()
+        }
+    }
+
+    private fun onObdTick() {
+        when (currentScreen) {
+            "dashboard" -> dashboardView?.invalidate()
+            "dash" -> updateDashLive()
+            "widgets" -> updateWidgetsLive()
+            "sensors" -> updateSensorsLive()
+            "opendiag" -> updateOpenDiagLive()
+            "graphs" -> updateGraphLive()
+            "home" -> updateHomeLive()
+        }
     }
 
     private fun requestPermsIfNeeded() {
@@ -97,7 +144,7 @@ class MainActivity : Activity() {
         bar.orientation = LinearLayout.HORIZONTAL
         bar.setBackgroundColor(bgTopBar)
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(10), dp(10), dp(10), dp(10))
+        bar.setPadding(dp(10), dp(8), dp(10), dp(8))
 
         if (onBack != null) {
             val back = TextView(this)
@@ -129,6 +176,13 @@ class MainActivity : Activity() {
         return bar
     }
 
+    private fun styleValueBox(tv: TextView, isAlert: Boolean) {
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(2).toFloat()
+        bg.setColor(if (isAlert) alertRed else Color.parseColor("#2E2E2E"))
+        tv.background = bg
+    }
+
     private fun makeRow(
         label: String,
         value: String,
@@ -138,7 +192,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(12), dp(8), dp(12), dp(8))
+        row.setPadding(dp(12), dp(7), dp(12), dp(7))
         row.setBackgroundColor(bgBlack)
         if (onClick != null) row.setOnClickListener { onClick() }
 
@@ -155,10 +209,7 @@ class MainActivity : Activity() {
         tvVal.textSize = 16f
         tvVal.gravity = Gravity.CENTER
         tvVal.setPadding(dp(10), dp(4), dp(10), dp(4))
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(2).toFloat()
-        bg.setColor(if (isAlert) alertRed else Color.parseColor("#2E2E2E"))
-        tvVal.background = bg
+        styleValueBox(tvVal, isAlert)
         row.addView(tvVal)
 
         val wrapper = LinearLayout(this)
@@ -171,11 +222,65 @@ class MainActivity : Activity() {
         return wrapper
     }
 
+    private fun makeLiveRow(label: String, value: String): Pair<LinearLayout, TextView> {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(12), dp(7), dp(12), dp(7))
+        row.setBackgroundColor(bgBlack)
+
+        val tvLabel = TextView(this)
+        tvLabel.text = label
+        tvLabel.setTextColor(textWhite)
+        tvLabel.textSize = 15f
+        tvLabel.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(tvLabel)
+
+        val tvVal = TextView(this)
+        tvVal.text = value
+        tvVal.setTextColor(textWhite)
+        tvVal.textSize = 16f
+        tvVal.gravity = Gravity.CENTER
+        tvVal.setPadding(dp(10), dp(4), dp(10), dp(4))
+        styleValueBox(tvVal, false)
+        row.addView(tvVal)
+
+        val wrapper = LinearLayout(this)
+        wrapper.orientation = LinearLayout.VERTICAL
+        wrapper.addView(row)
+        val div = View(this)
+        div.setBackgroundColor(Color.parseColor("#444444"))
+        div.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        wrapper.addView(div)
+        return Pair(wrapper, tvVal)
+    }
+
+    private fun setScreen(view: View) {
+        container.removeAllViews()
+        container.addView(view)
+    }
+
+    private fun updateHomeLive() {
+        homeElmVal?.text = if (ObdManager.elmConnected) "Подключено" else "Отключено"
+        homeElmVal?.let { styleValueBox(it, !ObdManager.elmConnected) }
+        homeEcuVal?.text = if (ObdManager.ecuConnected) "Подключено" else "Отключено"
+        homeEcuVal?.let { styleValueBox(it, !ObdManager.ecuConnected) }
+        homeStatusView?.text = ObdManager.statusLine
+        homeStatusView?.setTextColor(if (ObdManager.ecuConnected) Color.parseColor("#00E676") else Color.parseColor("#FFB300"))
+    }
+
     // === ГЛАВНЫЙ ЭКРАН ===
     private fun renderHome() {
         currentScreen = "home"
         setPortrait()
         dashboardView = null
+        currentChart = null
+        dashRpmGauge = null
+        dashCoolGauge = null
+        dashSpeedValue = null
+        widgetGauges.clear()
+        sensorHolders.clear()
+        openDiagHolders.clear()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -211,7 +316,7 @@ class MainActivity : Activity() {
             val cell = LinearLayout(this)
             cell.orientation = LinearLayout.VERTICAL
             cell.gravity = Gravity.CENTER
-            cell.setPadding(dp(6), dp(14), dp(6), dp(14))
+            cell.setPadding(dp(6), dp(12), dp(6), dp(12))
             cell.layoutParams = GridLayout.LayoutParams().apply {
                 width = 0
                 columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
@@ -241,8 +346,14 @@ class MainActivity : Activity() {
         content.addView(makeRow("VIN", ObdManager.vin))
         content.addView(makeRow("Имя ЭБУ", ObdManager.ecuName))
         content.addView(makeRow("Версия калибровок", ObdManager.calId))
-        content.addView(makeRow("Подключение к ELM", if (ObdManager.elmConnected) "Подключено" else "Отключено", !ObdManager.elmConnected))
-        content.addView(makeRow("Подключение к ЭБУ", if (ObdManager.ecuConnected) "Подключено" else "Отключено", !ObdManager.ecuConnected))
+
+        val (elmRow, elmVal) = makeLiveRow("Подключение к ELM", if (ObdManager.elmConnected) "Подключено" else "Отключено")
+        homeElmVal = elmVal
+        content.addView(elmRow)
+
+        val (ecuRow, ecuVal) = makeLiveRow("Подключение к ЭБУ", if (ObdManager.ecuConnected) "Подключено" else "Отключено")
+        homeEcuVal = ecuVal
+        content.addView(ecuRow)
 
         val btnConn = Button(this)
         btnConn.text = if (ObdManager.elmConnected) "Отключить ELM327" else "Подключить ELM327 v1.5 (Bluetooth)"
@@ -262,12 +373,14 @@ class MainActivity : Activity() {
         tvStatus.text = ObdManager.statusLine
         tvStatus.setTextColor(if (ObdManager.ecuConnected) Color.parseColor("#00E676") else Color.parseColor("#FFB300"))
         tvStatus.textSize = 14f
-        tvStatus.setPadding(dp(8), dp(8), dp(8), dp(16))
+        tvStatus.setPadding(dp(8), dp(8), dp(8), dp(12))
+        homeStatusView = tvStatus
         content.addView(tvStatus)
 
         scroll.addView(content)
         root.addView(scroll)
         setScreen(root)
+        updateHomeLive()
     }
 
     private fun handleMenuAction(action: String) {
@@ -289,12 +402,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setScreen(view: View) {
-        container.removeAllViews()
-        container.addView(view)
-    }
-
-    // === ЩИТОК В СТИЛЕ OPENDIAG (ЛАНДШАФТ) ===
+    // === ЩИТОК (ЛАНДШАФТ) ===
     private fun renderDashboard() {
         currentScreen = "dashboard"
         setLandscape()
@@ -316,10 +424,11 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ПАРАМЕТРЫ (OPENDIAG) С КРАСНОЙ ПОДСВЕТКОЙ ===
+    // === ПАРАМЕТРЫ (OPENDIAG) ===
     private fun renderOpenDiag() {
         currentScreen = "opendiag"
         setPortrait()
+        openDiagHolders.clear()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -328,8 +437,13 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
-        for (p in LanosDiagnostics.buildParams()) {
-            list.addView(makeRow(p.title, p.value, p.isAlert))
+
+        val params = LanosDiagnostics.buildParams()
+        for ((idx, p) in params.withIndex()) {
+            val (row, valTv) = makeLiveRow(p.title, p.value)
+            styleValueBox(valTv, p.isAlert)
+            openDiagHolders.add(ParamHolder(idx, valTv))
+            list.addView(row)
         }
         scroll.addView(list)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -356,6 +470,17 @@ class MainActivity : Activity() {
         bottomBar.addView(btnAdc)
         root.addView(bottomBar)
         setScreen(root)
+        updateOpenDiagLive()
+    }
+
+    private fun updateOpenDiagLive() {
+        if (currentScreen != "opendiag") return
+        val params = LanosDiagnostics.buildParams()
+        for (h in openDiagHolders) {
+            val p = params.getOrNull(h.index) ?: continue
+            h.valueTv.text = p.value
+            styleValueBox(h.valueTv, p.isAlert)
+        }
     }
 
     private fun showListDialog(title: String, rows: List<LanosParamRow>) {
@@ -372,7 +497,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // === КЛАССИЧЕСКАЯ СИНЯЯ ПАНЕЛЬ ПРИБОРОВ ===
+    // === СИНЯЯ ПАНЕЛЬ ПРИБОРОВ ===
     private fun renderDash() {
         currentScreen = "dash"
         setPortrait()
@@ -391,6 +516,7 @@ class MainActivity : Activity() {
         gRpm.redStart = 5800f
         gRpm.redEnd = 7000f
         gRpm.value = ObdManager.rpm.toFloat()
+        dashRpmGauge = gRpm
         root.addView(gRpm, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f))
 
         val bottomRow = LinearLayout(this)
@@ -403,6 +529,7 @@ class MainActivity : Activity() {
         val tvSpdTitle = TextView(this).apply { text = "Скорость"; setTextColor(textWhite); textSize = 18f }
         val tvSpdVal = TextView(this).apply { text = ObdManager.speed.toInt().toString(); setTextColor(textWhite); textSize = 56f }
         val tvSpdUnit = TextView(this).apply { text = "km/h"; setTextColor(textWhite); textSize = 18f }
+        dashSpeedValue = tvSpdVal
         spdBox.addView(tvSpdTitle)
         spdBox.addView(tvSpdVal)
         spdBox.addView(tvSpdUnit)
@@ -417,6 +544,7 @@ class MainActivity : Activity() {
         gCool.redStart = 105f
         gCool.redEnd = 120f
         gCool.value = ObdManager.coolant.toFloat()
+        dashCoolGauge = gCool
 
         bottomRow.addView(spdBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         bottomRow.addView(gCool, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
@@ -424,10 +552,18 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
-    // === ТЁМНЫЕ КРУГЛЫЕ ВИДЖЕТЫ 2×3 ===
+    private fun updateDashLive() {
+        if (currentScreen != "dash") return
+        dashRpmGauge?.value = ObdManager.rpm.toFloat()
+        dashCoolGauge?.value = ObdManager.coolant.toFloat()
+        dashSpeedValue?.text = ObdManager.speed.toInt().toString()
+    }
+
+    // === ВИДЖЕТЫ 2×3 ===
     private fun renderWidgets() {
         currentScreen = "widgets"
         setPortrait()
+        widgetGauges.clear()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -459,6 +595,7 @@ class MainActivity : Activity() {
             gv.value = value
             gv.decimals = decimals
             gv.centerTextColor = color
+            widgetGauges.add(gv)
 
             val lp = GridLayout.LayoutParams().apply {
                 width = 0
@@ -480,61 +617,86 @@ class MainActivity : Activity() {
         setScreen(root)
     }
 
+    private fun updateWidgetsLive() {
+        if (currentScreen != "widgets" || widgetGauges.size < 6) return
+        widgetGauges[0].value = ObdManager.batteryV.toFloat()
+        widgetGauges[1].value = ObdManager.stft.toFloat()
+        widgetGauges[2].value = ObdManager.coolant.toFloat()
+        widgetGauges[3].value = ObdManager.speed.toFloat()
+        widgetGauges[4].value = (ObdManager.rpm / 1000.0).toFloat()
+        widgetGauges[5].value = ObdManager.mapKpa.toFloat()
+    }
+
     // === ВСЕ ДАТЧИКИ ===
+    private fun buildSensorRows(): List<Triple<String, String, String>> = listOf(
+        Triple("rpm", "Обороты двигателя", "${ObdManager.rpm.toInt()} rpm"),
+        Triple("rpm", "Обороты двигателя x1000", String.format(Locale.US, "%.2f rpm", ObdManager.rpm / 1000.0)),
+        Triple("speed", "Скорость автомобиля", "${ObdManager.speed.toInt()} km/h"),
+        Triple("coolant", "Температура охлаждающей жидкости", "${ObdManager.coolant.toInt()} °C"),
+        Triple("iat", "Температура всасываемого воздуха (ДТВ)", "${ObdManager.iat.toInt()} °C"),
+        Triple("map", "Давление во впускном коллекторе (ДАД)", "${ObdManager.mapKpa.toInt()} kPa"),
+        Triple("tps", "Положение дроссельной заслонки", "${ObdManager.tps.toInt()} %"),
+        Triple("timing", "Угол опережения зажигания", String.format(Locale.US, "%.1f °", ObdManager.timing)),
+        Triple("load", "Расчетное значение нагрузки на двигатель", "${ObdManager.loadPct.toInt()} %"),
+        Triple("stft", "Кратковременная коррекция - Блок 1", String.format(Locale.US, "%.0f %%", ObdManager.stft)),
+        Triple("ltft", "Долговременная коррекция - Блок 1", String.format(Locale.US, "%.0f %%", ObdManager.ltft)),
+        Triple("o2", "Датчик кислорода 1 Блок 1 Напряжение", String.format(Locale.US, "%.2f V", ObdManager.o2Volt)),
+        Triple("volt", "Напряжение (ELM327)", String.format(Locale.US, "%.1f V", ObdManager.batteryV)),
+        Triple("", "Статус топливной системы", ObdManager.fuelStatus),
+        Triple("", "Расчетный наддув / разрежение (ДАД+ДТВ)", String.format(Locale.US, "%.2f bar", ObdManager.boostBar)),
+        Triple("inj", "Длительность импульса впрыска", String.format(Locale.US, "%.2f мс", ObdManager.injectionMs)),
+        Triple("", "Duty cycle форсунки", String.format(Locale.US, "%.1f %%", ObdManager.dutyCycle)),
+        Triple("air", "Массовый расход воздуха", String.format(Locale.US, "%.1f кг/ч", ObdManager.airMassKgH)),
+        Triple("cycle_air", "Цикловой расход воздуха", String.format(Locale.US, "%.2f мг/такт", ObdManager.cycleAirMg)),
+        Triple("lph", "Мгновенный расход топлива (л/ч)", String.format(Locale.US, "%.2f L/h", ObdManager.instantLph)),
+        Triple("l100", "Мгновенный расход топлива (л/100 км)", String.format(Locale.US, "%.2f L/100km", ObdManager.instantL100)),
+        Triple("", "Средний расход топлива (л/100 км)", String.format(Locale.US, "%.2f L/100km", ObdManager.avgL100)),
+        Triple("", "Средний расход топлива (общий)", String.format(Locale.US, "%.2f L/100km", ObdManager.avgL100Total)),
+        Triple("", "Пройденный путь", String.format(Locale.US, "%.2f km", ObdManager.distTripKm)),
+        Triple("", "Пройденный путь (общий)", String.format(Locale.US, "%.2f km", ObdManager.distTotalKm)),
+        Triple("", "Использовано топлива", String.format(Locale.US, "%.2f L", ObdManager.fuelUsedTripL)),
+        Triple("", "Использовано топлива (общий)", String.format(Locale.US, "%.2f L", ObdManager.fuelUsedTotalL)),
+        Triple("", "Средняя скорость", String.format(Locale.US, "%.1f km/h", ObdManager.avgSpeedKmh)),
+        Triple("", "Стоимость топлива", String.format(Locale.US, "%.2f", ObdManager.costTrip)),
+        Triple("", "Ускорение", String.format(Locale.US, "%.2f g", ObdManager.accelG)),
+        Triple("", "Моментальная мощность двигателя", String.format(Locale.US, "%.1f hp", ObdManager.powerHp)),
+        Triple("", "Статус тестов с момента сброса", "Check Engine: ${if (ObdManager.milOn) "ВКЛ" else "ВЫКЛ"}")
+    )
+
     private fun renderSensors() {
         currentScreen = "sensors"
         setPortrait()
+        sensorHolders.clear()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.addView(makeTopBar("Все датчики (Lanos 1.5 8V)", { renderHome() }, "Обновить") { renderSensors() })
+        root.addView(makeTopBar("Все датчики (Lanos 1.5 8V)", { renderHome() }, "Обновить") { updateSensorsLive() })
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
 
-        val rows = listOf(
-            Triple("rpm", "Обороты двигателя", "${ObdManager.rpm.toInt()} rpm"),
-            Triple("rpm", "Обороты двигателя x1000", String.format(Locale.US, "%.2f rpm", ObdManager.rpm / 1000.0)),
-            Triple("speed", "Скорость автомобиля", "${ObdManager.speed.toInt()} km/h"),
-            Triple("coolant", "Температура охлаждающей жидкости", "${ObdManager.coolant.toInt()} °C"),
-            Triple("iat", "Температура всасываемого воздуха (ДТВ)", "${ObdManager.iat.toInt()} °C"),
-            Triple("map", "Давление во впускном коллекторе (ДАД)", "${ObdManager.mapKpa.toInt()} kPa"),
-            Triple("tps", "Положение дроссельной заслонки", "${ObdManager.tps.toInt()} %"),
-            Triple("timing", "Угол опережения зажигания", String.format(Locale.US, "%.1f °", ObdManager.timing)),
-            Triple("load", "Расчетное значение нагрузки на двигатель", "${ObdManager.loadPct.toInt()} %"),
-            Triple("stft", "Кратковременная коррекция - Блок 1", String.format(Locale.US, "%.0f %%", ObdManager.stft)),
-            Triple("ltft", "Долговременная коррекция - Блок 1", String.format(Locale.US, "%.0f %%", ObdManager.ltft)),
-            Triple("o2", "Датчик кислорода 1 Блок 1 Напряжение", String.format(Locale.US, "%.2f V", ObdManager.o2Volt)),
-            Triple("volt", "Напряжение (ELM327)", String.format(Locale.US, "%.1f V", ObdManager.batteryV)),
-            Triple("", "Статус топливной системы", ObdManager.fuelStatus),
-            Triple("", "Расчетный наддув / разрежение (ДАД+ДТВ)", String.format(Locale.US, "%.2f bar", ObdManager.boostBar)),
-            Triple("inj", "Длительность импульса впрыска", String.format(Locale.US, "%.2f мс", ObdManager.injectionMs)),
-            Triple("", "Duty cycle форсунки", String.format(Locale.US, "%.1f %%", ObdManager.dutyCycle)),
-            Triple("air", "Массовый расход воздуха", String.format(Locale.US, "%.1f кг/ч", ObdManager.airMassKgH)),
-            Triple("cycle_air", "Цикловой расход воздуха", String.format(Locale.US, "%.2f мг/такт", ObdManager.cycleAirMg)),
-            Triple("lph", "Мгновенный расход топлива (л/ч)", String.format(Locale.US, "%.2f L/h", ObdManager.instantLph)),
-            Triple("l100", "Мгновенный расход топлива (л/100 км)", String.format(Locale.US, "%.2f L/100km", ObdManager.instantL100)),
-            Triple("", "Средний расход топлива (л/100 км)", String.format(Locale.US, "%.2f L/100km", ObdManager.avgL100)),
-            Triple("", "Средний расход топлива (общий)", String.format(Locale.US, "%.2f L/100km", ObdManager.avgL100Total)),
-            Triple("", "Пройденный путь", String.format(Locale.US, "%.2f km", ObdManager.distTripKm)),
-            Triple("", "Пройденный путь (общий)", String.format(Locale.US, "%.2f km", ObdManager.distTotalKm)),
-            Triple("", "Использовано топлива", String.format(Locale.US, "%.2f L", ObdManager.fuelUsedTripL)),
-            Triple("", "Использовано топлива (общий)", String.format(Locale.US, "%.2f L", ObdManager.fuelUsedTotalL)),
-            Triple("", "Средняя скорость", String.format(Locale.US, "%.1f km/h", ObdManager.avgSpeedKmh)),
-            Triple("", "Стоимость топлива", String.format(Locale.US, "%.2f", ObdManager.costTrip)),
-            Triple("", "Ускорение", String.format(Locale.US, "%.2f g", ObdManager.accelG)),
-            Triple("", "Моментальная мощность двигателя", String.format(Locale.US, "%.1f hp", ObdManager.powerHp)),
-            Triple("", "Статус тестов с момента сброса", "Check Engine: ${if (ObdManager.milOn) "ВКЛ" else "ВЫКЛ"}")
-        )
-
-        for ((key, name, value) in rows) {
+        for ((key, name, value) in buildSensorRows()) {
             val alert = if (key.isEmpty()) false else LanosDiagnostics.isSensorAlert(key)
-            list.addView(makeRow(name, value, alert))
+            val (row, valTv) = makeLiveRow(name, value)
+            styleValueBox(valTv, alert)
+            sensorHolders.add(SensorHolder(key, valTv))
+            list.addView(row)
         }
         scroll.addView(list)
         root.addView(scroll)
         setScreen(root)
+    }
+
+    private fun updateSensorsLive() {
+        if (currentScreen != "sensors") return
+        val rows = buildSensorRows()
+        for ((idx, h) in sensorHolders.withIndex()) {
+            val item = rows.getOrNull(idx) ?: continue
+            h.valueTv.text = item.third
+            val alert = if (h.key.isEmpty()) false else LanosDiagnostics.isSensorAlert(h.key)
+            styleValueBox(h.valueTv, alert)
+        }
     }
 
     // === ГРАФИКИ ===
@@ -561,9 +723,17 @@ class MainActivity : Activity() {
         chart.points = ObdManager.graphHistory[ObdManager.graphSlot]?.toList() ?: emptyList()
         val nowStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         chart.timeLabels = listOf(nowStr, nowStr, nowStr, nowStr, nowStr, nowStr, nowStr)
+        currentChart = chart
 
         root.addView(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setScreen(root)
+    }
+
+    private fun updateGraphLive() {
+        if (currentScreen != "graphs") return
+        val chart = currentChart ?: return
+        chart.points = ObdManager.graphHistory[ObdManager.graphSlot]?.toList() ?: emptyList()
+        chart.invalidate()
     }
 
     // === ОШИБКИ ===
@@ -577,39 +747,30 @@ class MainActivity : Activity() {
 
         val btnRead = Button(this).apply {
             text = "Считать сохранённые ошибки (Mode 03)"
-            setTextColor(textWhite)
-            setBackgroundColor(Color.parseColor("#1976D2"))
+            setTextColor(textWhite); setBackgroundColor(Color.parseColor("#1976D2"))
             setOnClickListener { ObdManager.readDtc(3) }
         }
         val btnPending = Button(this).apply {
             text = "Ожидающие ошибки (Mode 07)"
-            setTextColor(textWhite)
-            setBackgroundColor(Color.parseColor("#455A64"))
+            setTextColor(textWhite); setBackgroundColor(Color.parseColor("#455A64"))
             setOnClickListener { ObdManager.readDtc(7) }
         }
         val btnFreeze = Button(this).apply {
             text = "Стоп-кадр (Mode 02)"
-            setTextColor(textWhite)
-            setBackgroundColor(Color.parseColor("#455A64"))
+            setTextColor(textWhite); setBackgroundColor(Color.parseColor("#455A64"))
             setOnClickListener { ObdManager.readFreezeFrame() }
         }
         val btnClear = Button(this).apply {
             text = "Сбросить ошибки (Mode 04)"
-            setTextColor(textWhite)
-            setBackgroundColor(Color.parseColor("#D32F2F"))
+            setTextColor(textWhite); setBackgroundColor(Color.parseColor("#D32F2F"))
             setOnClickListener { ObdManager.clearDtc() }
         }
-        root.addView(btnRead)
-        root.addView(btnPending)
-        root.addView(btnFreeze)
-        root.addView(btnClear)
+        root.addView(btnRead); root.addView(btnPending); root.addView(btnFreeze); root.addView(btnClear)
 
         val scroll = ScrollView(this)
         val tv = TextView(this)
         tv.text = "${ObdManager.dtcResultText}\n\n${ObdManager.freezeFrameText}"
-        tv.setTextColor(textWhite)
-        tv.textSize = 16f
-        tv.setPadding(dp(14), dp(14), dp(14), dp(14))
+        tv.setTextColor(textWhite); tv.textSize = 16f; tv.setPadding(dp(14), dp(14), dp(14), dp(14))
         scroll.addView(tv)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setScreen(root)
@@ -627,16 +788,11 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         val tv = TextView(this)
         tv.text = ObdManager.mode06Text
-        tv.setTextColor(textWhite)
-        tv.textSize = 16f
-        tv.setPadding(dp(14), dp(14), dp(14), dp(14))
+        tv.setTextColor(textWhite); tv.textSize = 16f; tv.setPadding(dp(14), dp(14), dp(14), dp(14))
         scroll.addView(tv)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val btn = Button(this).apply {
-            text = "Обновить"
-            setOnClickListener { ObdManager.readMode06() }
-        }
+        val btn = Button(this).apply { text = "Обновить"; setOnClickListener { ObdManager.readMode06() } }
         root.addView(btn)
         setScreen(root)
     }
@@ -716,13 +872,10 @@ class MainActivity : Activity() {
             val tvT = TextView(this).apply { text = title; setTextColor(textWhite); textSize = 12f; gravity = Gravity.CENTER }
             val tvV = TextView(this).apply { text = valStr; setTextColor(textWhite); textSize = 24f; gravity = Gravity.CENTER }
             val tvU = TextView(this).apply { text = unit; setTextColor(borderColor); textSize = 13f; gravity = Gravity.CENTER }
-            card.addView(tvT)
-            card.addView(tvV)
-            card.addView(tvU)
+            card.addView(tvT); card.addView(tvV); card.addView(tvU)
 
             val lp = GridLayout.LayoutParams().apply {
-                width = 0
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
+                width = 0; height = ViewGroup.LayoutParams.WRAP_CONTENT
                 columnSpec = GridLayout.spec(col, 1f)
                 rowSpec = GridLayout.spec(row)
                 setMargins(dp(4), dp(4), dp(4), dp(4))
@@ -742,17 +895,14 @@ class MainActivity : Activity() {
         val chart = ChartView(this)
         chart.title = "Пробег / Расход по поездкам"
         chart.isDotted = true
-        chart.minY = 0f
-        chart.maxY = 60f
+        chart.minY = 0f; chart.maxY = 60f
         chart.points = listOf(25f, 30f, 36f, 42f, 48f, 52f, 50f, 35f, 15f, 5f)
         chart.timeLabels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс", "Сегодня", "", "")
         content.addView(chart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)))
 
         val tvNote = TextView(this).apply {
             text = "Профиль: Chevrolet Lanos 1.5 8V Euro-3, бак ${ObdManager.tankLiters.toInt()} л, расчёт по ДАД+ДТВ"
-            setTextColor(textGrey)
-            textSize = 13f
-            setPadding(dp(6), dp(8), dp(6), dp(8))
+            setTextColor(textGrey); textSize = 13f; setPadding(dp(6), dp(8), dp(6), dp(8))
         }
         content.addView(tvNote)
         scroll.addView(content)
@@ -807,16 +957,12 @@ class MainActivity : Activity() {
         list.addView(makeRow("Протокол ЭБУ", "KWP2000 / ISO 14230-4 (Auto)"))
         list.addView(makeRow("Объем топливного бака (л)", ObdManager.tankLiters.toInt().toString()) {
             editNumber("Объем бака (л)", ObdManager.tankLiters) { v ->
-                ObdManager.tankLiters = v
-                ObdManager.savePrefs(this)
-                renderSettings()
+                ObdManager.tankLiters = v; ObdManager.savePrefs(this); renderSettings()
             }
         })
         list.addView(makeRow("Объем двигателя (л)", String.format(Locale.US, "%.1f", ObdManager.engineLiters)) {
             editNumber("Объем двигателя (л)", ObdManager.engineLiters) { v ->
-                ObdManager.engineLiters = v
-                ObdManager.savePrefs(this)
-                renderSettings()
+                ObdManager.engineLiters = v; ObdManager.savePrefs(this); renderSettings()
             }
         })
         list.addView(makeRow("Количество цилиндров", "4"))
@@ -824,23 +970,18 @@ class MainActivity : Activity() {
         list.addView(makeRow("Метод расчета расхода", "по ДАД + ДТВ (Speed Density)"))
         list.addView(makeRow("Цена топлива за 1 литр", String.format(Locale.US, "%.2f", ObdManager.fuelPrice)) {
             editNumber("Цена за 1 л", ObdManager.fuelPrice) { v ->
-                ObdManager.fuelPrice = v
-                ObdManager.savePrefs(this)
-                renderSettings()
+                ObdManager.fuelPrice = v; ObdManager.savePrefs(this); renderSettings()
             }
         })
         list.addView(makeRow("Тип топлива", "Бензин (АИ-95)"))
         list.addView(makeRow("Стехиометрическое AFR", ObdManager.afrStoich.toString()))
         list.addView(makeRow("Коэффициент коррекции скорости", ObdManager.speedCorr.toString()) {
             editNumber("Коррекция скорости", ObdManager.speedCorr) { v ->
-                ObdManager.speedCorr = v
-                ObdManager.savePrefs(this)
-                renderSettings()
+                ObdManager.speedCorr = v; ObdManager.savePrefs(this); renderSettings()
             }
         })
         list.addView(makeRow("Сбросить статистику расхода", "Нажмите") {
-            ObdManager.resetStats(this)
-            renderSettings()
+            ObdManager.resetStats(this); renderSettings()
         })
         list.addView(makeRow("Единицы измерения", "Метрические (км, л/100km, кПа, °C, hp, Nm)"))
         list.addView(makeRow("Ошибки DTC", "KWP2000, скрыть незавершённые: ВКЛ"))
@@ -870,18 +1011,11 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermsIfNeeded()
-            return
+            requestPermsIfNeeded(); return
         }
         val adapter = BluetoothAdapter.getDefaultAdapter()
-        if (adapter == null) {
-            Toast.makeText(this, "Bluetooth не поддерживается", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!adapter.isEnabled) {
-            Toast.makeText(this, "Включите Bluetooth", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (adapter == null) { Toast.makeText(this, "Bluetooth не поддерживается", Toast.LENGTH_SHORT).show(); return }
+        if (!adapter.isEnabled) { Toast.makeText(this, "Включите Bluetooth", Toast.LENGTH_SHORT).show(); return }
         val paired = adapter.bondedDevices.toList()
         if (paired.isEmpty()) {
             Toast.makeText(this, "Сначала спарьте ELM327 v1.5 в настройках Bluetooth", Toast.LENGTH_LONG).show()
