@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var container: FrameLayout
     private var currentScreen = "home"
     private var savedMac = ""
+    private var dashboardView: DashboardView? = null
 
     private val bgBlack = Color.parseColor("#000000")
     private val bgTopBar = Color.parseColor("#424242")
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
         ObdManager.setListener {
             when (currentScreen) {
                 "home" -> renderHome()
+                "dashboard" -> dashboardView?.invalidate()
                 "dash" -> renderDash()
                 "widgets" -> renderWidgets()
                 "sensors" -> renderSensors()
@@ -149,6 +151,7 @@ class MainActivity : Activity() {
     // === ГЛАВНЫЙ ЭКРАН ===
     private fun renderHome() {
         currentScreen = "home"
+        dashboardView = null
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.addView(makeTopBar("Lanos OBD Scanner — 1.5 8V Euro-3"))
@@ -163,6 +166,7 @@ class MainActivity : Activity() {
         grid.rowCount = 5
 
         val items = listOf(
+            Triple("Щиток\n(OpenDiag)", "🎛", "dashboard"),
             Triple("Параметры\n(OpenDiag)", "📊", "opendiag"),
             Triple("Панель\nприборов", "🏎", "dash"),
             Triple("Виджеты\n(2×3)", "⏱", "widgets"),
@@ -243,6 +247,7 @@ class MainActivity : Activity() {
 
     private fun handleMenuAction(action: String) {
         when (action) {
+            "dashboard" -> renderDashboard()
             "opendiag" -> renderOpenDiag()
             "dash" -> renderDash()
             "widgets" -> renderWidgets()
@@ -262,6 +267,26 @@ class MainActivity : Activity() {
     private fun setScreen(view: View) {
         container.removeAllViews()
         container.addView(view)
+    }
+
+    // === НОВЫЙ ЩИТОК В СТИЛЕ OPENDIAG ===
+    private fun renderDashboard() {
+        currentScreen = "dashboard"
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.parseColor("#2E2E2E"))
+        root.addView(makeTopBar("Щиток (OpenDiag стиль)", {
+            dashboardView = null
+            renderHome()
+        }))
+
+        val dv = DashboardView(this)
+        dashboardView = dv
+        root.addView(dv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        setScreen(root)
     }
 
     // === ПАРАМЕТРЫ (OPENDIAG) С КРАСНОЙ ПОДСВЕТКОЙ ===
@@ -428,6 +453,7 @@ class MainActivity : Activity() {
             Triple("", "Статус топливной системы", ObdManager.fuelStatus),
             Triple("", "Расчетный наддув / разрежение (ДАД+ДТВ)", String.format(Locale.US, "%.2f bar", ObdManager.boostBar)),
             Triple("inj", "Длительность импульса впрыска", String.format(Locale.US, "%.2f мс", ObdManager.injectionMs)),
+            Triple("", "Duty cycle форсунки", String.format(Locale.US, "%.1f %%", ObdManager.dutyCycle)),
             Triple("air", "Массовый расход воздуха", String.format(Locale.US, "%.1f кг/ч", ObdManager.airMassKgH)),
             Triple("cycle_air", "Цикловой расход воздуха", String.format(Locale.US, "%.2f мг/такт", ObdManager.cycleAirMg)),
             Triple("lph", "Мгновенный расход топлива (л/ч)", String.format(Locale.US, "%.2f L/h", ObdManager.instantLph)),
