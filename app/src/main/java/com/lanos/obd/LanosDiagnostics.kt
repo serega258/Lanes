@@ -20,7 +20,7 @@ object LanosDiagnostics {
         rows.add(LanosParamRow("Обороты двигателя (об/мин)", "${ObdManager.rpm.toInt()}", rpmAlert))
 
         val desiredIdle = ObdManager.desiredIdleRpm
-        val desiredAlert = warm && (desiredIdle > 900.0 || desiredIdle < 760.0)
+        val desiredAlert = warm && (desiredIdle > 860.0 || desiredIdle < 760.0)
         rows.add(LanosParamRow("Желаемые обороты холостого хода (об/мин)", String.format(Locale.US, "%.0f", desiredIdle), desiredAlert))
 
         val timingAlert = running && (ObdManager.timing < -10.0 || ObdManager.timing > 45.0)
@@ -31,25 +31,25 @@ object LanosDiagnostics {
         val voltAlert = (running && (ObdManager.batteryV < 12.5 || ObdManager.batteryV > 15.0)) || ObdManager.batteryV < 10.5
         rows.add(LanosParamRow("Напряжение бортсети (В)", String.format(Locale.US, "%.1f", ObdManager.batteryV), voltAlert))
 
-        val coolAlert = ObdManager.coolant > 105.0 || (warm && ObdManager.coolant < 75.0)
+        val coolAlert = ObdManager.coolant > 103.0 || (warm && ObdManager.coolant < 75.0)
         rows.add(LanosParamRow("Температура охлаждающей жидкости (°C)", "${ObdManager.coolant.toInt()}", coolAlert))
 
         val iatAlert = ObdManager.iat > 55.0 || ObdManager.iat < -35.0
         rows.add(LanosParamRow("Температура всасываемого воздуха (°C)", "${ObdManager.iat.toInt()}", iatAlert))
 
-        val mapAlert = (idle && warm && (ObdManager.mapKpa > 50.0 || ObdManager.mapKpa < 22.0)) || ObdManager.mapKpa > 103.0
+        val mapAlert = (idle && warm && (ObdManager.mapKpa > 48.0 || ObdManager.mapKpa < 22.0)) || ObdManager.mapKpa > 103.0
         rows.add(LanosParamRow("Давление во впуске MAP (кПа)", "${ObdManager.mapKpa.toInt()}", mapAlert))
 
-        val injAlert = running && ObdManager.injectionMs > 3.4
+        val injAlert = running && idle && warm && ObdManager.injectionMs > 3.2
         rows.add(LanosParamRow("Длительность импульса впрыска (мсек)", String.format(Locale.US, "%.2f", ObdManager.injectionMs), injAlert))
 
-        val airAlert = running && idle && ObdManager.airMassKgH > 10.2
+        val airAlert = running && idle && warm && ObdManager.airMassKgH > 9.5
         rows.add(LanosParamRow("Массовый расход воздуха (кг/час)", String.format(Locale.US, "%.1f", ObdManager.airMassKgH), airAlert))
 
-        val cycleAirAlert = running && idle && ObdManager.cycleAirMg > 84.0
+        val cycleAirAlert = running && idle && warm && ObdManager.cycleAirMg > 80.0
         rows.add(LanosParamRow("Цикловой расход воздуха (мг/такт)", String.format(Locale.US, "%.2f", ObdManager.cycleAirMg), cycleAirAlert))
 
-        val lphAlert = ObdManager.instantLph > 1.4 && idle
+        val lphAlert = idle && warm && ObdManager.instantLph > 1.2
         rows.add(LanosParamRow("Часовой расход топлива (л/час)", String.format(Locale.US, "%.2f", ObdManager.instantLph), lphAlert))
 
         val pathFuel = if (ObdManager.speed < 5.0) "—" else String.format(Locale.US, "%.1f", ObdManager.instantL100)
@@ -67,7 +67,7 @@ object LanosDiagnostics {
 
         rows.add(LanosParamRow("Признак выключения двигателя", if (!running) "Да" else "Нет", false))
         rows.add(LanosParamRow("Признак холостого хода", if (idle) "Да" else "Нет", false))
-        rows.add(LanosParamRow("Признак обогащения топливной смеси", if (ObdManager.enrichFlag) "Да" else "Нет", false))
+        rows.add(LanosParamRow("Признак обогащения (Paulus power mode)", if (ObdManager.enrichFlag) "Да" else "Нет", false))
 
         return rows
     }
@@ -98,13 +98,13 @@ object LanosDiagnostics {
 
     fun buildEcuParams(): List<LanosParamRow> {
         return listOf(
-            LanosParamRow("Автомобиль", "Chevrolet Lanos 1.5 8V Euro-3 (2008)", false),
+            LanosParamRow("Автомобиль", "Chevrolet Lanos 1.5 8V (2008)", false),
+            LanosParamRow("ЭБУ", "MR-140 (Paulus Tuning Euro-2)", false),
             LanosParamRow("Протокол связи", ObdManager.protocolName, false),
             LanosParamRow("VIN", ObdManager.vin, false),
-            LanosParamRow("Имя ЭБУ", ObdManager.ecuName, false),
             LanosParamRow("Версия калибровок", ObdManager.calId, false),
             LanosParamRow("Объём двигателя", "1.5 л / 4 цилиндра / 8 клапанов", false),
-            LanosParamRow("Метод расчёта воздуха", "ДАД + ДТВ (Speed Density)", false),
+            LanosParamRow("Система", "ДАД + ДТВ (Speed Density), Евро-2", false),
             LanosParamRow("Объём топливного бака", "${ObdManager.tankLiters.toInt()} л", false),
             LanosParamRow("Состояние ЭБУ", if (ObdManager.ecuConnected) "Подключено" else "Нет связи", !ObdManager.ecuConnected)
         )
@@ -121,20 +121,20 @@ object LanosDiagnostics {
         return when (key) {
             "rpm" -> ObdManager.rpm > 6000 || (ObdManager.rpm > 300 && ObdManager.rpm < 650)
             "speed" -> ObdManager.speed > 180
-            "coolant" -> ObdManager.coolant > 105
+            "coolant" -> ObdManager.coolant > 103
             "iat" -> ObdManager.iat > 55 || ObdManager.iat < -35
-            "map" -> ObdManager.mapKpa > 103
+            "map" -> ObdManager.mapKpa > 103 || (ObdManager.rpm > 300 && ObdManager.coolant >= 70 && ObdManager.rpm < 1000 && ObdManager.mapKpa > 48)
             "tps" -> ObdManager.tps > 102
             "timing" -> ObdManager.timing > 45 || ObdManager.timing < -10
             "load" -> ObdManager.loadPct > 95
             "stft" -> ObdManager.stft > 15 || ObdManager.stft < -15
             "ltft" -> ObdManager.ltft > 12 || ObdManager.ltft < -12
-            "o2" -> ObdManager.coolant >= 70 && (ObdManager.o2Volt < 0.05 || ObdManager.o2Volt > 0.95)
+            "o2" -> ObdManager.coolant >= 70 && ObdManager.rpm > 300 && (ObdManager.o2Volt < 0.05 || ObdManager.o2Volt > 0.95)
             "volt" -> ObdManager.batteryV < 12.5 || ObdManager.batteryV > 15.0
-            "inj" -> ObdManager.injectionMs > 3.4
-            "air" -> ObdManager.airMassKgH > 10.2 && ObdManager.rpm < 1050
-            "cycle_air" -> ObdManager.cycleAirMg > 84.0 && ObdManager.rpm < 1050
-            "lph" -> ObdManager.instantLph > 1.4 && ObdManager.rpm < 1050
+            "inj" -> ObdManager.coolant >= 70 && ObdManager.rpm in 301.0..1050.0 && ObdManager.injectionMs > 3.2
+            "air" -> ObdManager.coolant >= 70 && ObdManager.rpm in 301.0..1050.0 && ObdManager.airMassKgH > 9.5
+            "cycle_air" -> ObdManager.coolant >= 70 && ObdManager.rpm in 301.0..1050.0 && ObdManager.cycleAirMg > 80.0
+            "lph" -> ObdManager.coolant >= 70 && ObdManager.rpm in 301.0..1050.0 && ObdManager.instantLph > 1.2
             "l100" -> ObdManager.speed >= 5 && ObdManager.instantL100 > 18.0
             else -> false
         }
