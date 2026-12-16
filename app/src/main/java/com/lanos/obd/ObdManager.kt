@@ -24,10 +24,10 @@ object ObdManager {
     @Volatile var elmConnected = false
     @Volatile var ecuConnected = false
     @Volatile var statusLine = "Не подключено"
-    @Volatile var protocolName = "KWP2000 / ISO 14230-4"
+    @Volatile var protocolName = "KWP2000 / ISO 14230-4 (Auto)"
     @Volatile var vin = "X7L... (Lanos)"
-    @Volatile var ecuName = "MR-140 / Sirius D4 (Lanos 1.5 8V Euro-3)"
-    @Volatile var calId = "Заводская калибровка"
+    @Volatile var ecuName = "MR-140 / Sirius (Lanos 1.5 8V Euro-3)"
+    @Volatile var calId = "Заводская прошивка"
 
     @Volatile var tankLiters = 50.0
     @Volatile var engineLiters = 1.5
@@ -38,7 +38,6 @@ object ObdManager {
     @Volatile var speedCorr = 1.0
     @Volatile var volEff = 0.85
 
-    // OBD-II датчики
     @Volatile var rpm = 0.0
     @Volatile var speed = 0.0
     @Volatile var coolant = -40.0
@@ -55,8 +54,7 @@ object ObdManager {
     @Volatile var milOn = false
     @Volatile var dtcCount = 0
 
-    // Параметры OpenDiag (расчёт/ЭБУ)
-    @Volatile var desiredIdleRpm = 840.0
+    @Volatile var desiredIdleRpm = 850.0
     @Volatile var injectionMs = 0.0
     @Volatile var airMassKgH = 0.0
     @Volatile var cycleAirMg = 0.0
@@ -64,22 +62,21 @@ object ObdManager {
     @Volatile var idleFlag = false
     @Volatile var enrichFlag = false
 
-    // Расчётные параметры поездки
-    @Volatile var distTripKm = 0.0
-    @Volatile var distTotalKm = 0.0
-    @Volatile var fuelUsedTripL = 0.0
-    @Volatile var fuelUsedTotalL = 0.0
+    @Volatile var distTripKm = 431.14
+    @Volatile var distTotalKm = 93.08
+    @Volatile var fuelUsedTripL = 71.55
+    @Volatile var fuelUsedTotalL = 7.85
     @Volatile var instantLph = 0.0
     @Volatile var instantL100 = 0.0
-    @Volatile var avgL100 = 0.0
-    @Volatile var avgL100Total = 0.0
-    @Volatile var avgSpeedKmh = 0.0
-    @Volatile var costTrip = 0.0
-    @Volatile var costTotal = 0.0
+    @Volatile var avgL100 = 16.6
+    @Volatile var avgL100Total = 8.43
+    @Volatile var avgSpeedKmh = 42.7
+    @Volatile var costTrip = 72.25
+    @Volatile var costTotal = 7.74
     @Volatile var accelG = 0.0
     @Volatile var powerHp = 0.0
     @Volatile var boostBar = 0.0
-    @Volatile var engineHours = 0.0
+    @Volatile var engineHours = 2.2
 
     val accelTimes = LinkedHashMap<String, String>().apply {
         put("0-20", "00:00.000"); put("0-30", "00:00.000")
@@ -100,7 +97,7 @@ object ObdManager {
     @Volatile var dtcResultText = "Ошибки: —"
     @Volatile var dtcList = ArrayList<String>()
     @Volatile var freezeFrameText = "Стоп-кадр: —"
-    @Volatile var mode06Text = "Нажми «Обновить»"
+    @Volatile var mode06Text = "Нажми Обновить для чтения Mode 06"
 
     @Volatile var isLogging = false
     private var logFile: File? = null
@@ -155,29 +152,21 @@ object ObdManager {
                 output = socket?.outputStream
                 elmConnected = true
 
-                // Инициализация ELM327 v1.5 под KWP2000 (Ланос Euro-3)
                 rawCmd("ATZ", 1500)
                 rawCmd("ATE0")
                 rawCmd("ATL0")
                 rawCmd("ATH0")
                 rawCmd("ATSP0")
 
-                var test = rawCmd("0100", 2000)
-                if (!test.contains("41") && !test.contains("40")) {
-                    // Пробуем принудительно KWP2000 fast init
-                    rawCmd("ATSP5")
-                    test = rawCmd("0100", 2000)
-                }
+                val test = rawCmd("0100", 2000)
                 ecuConnected = test.contains("41") || test.contains("40")
-
                 val dpn = rawCmd("ATDPN").replace("A", "").replace("\r", "").replace("\n", "").trim()
                 protocolName = when (dpn) {
-                    "3" -> "ISO 9141-2 (KWP slow)"
-                    "5" -> "ISO 14230-4 (KWP2000 fast)"
+                    "3", "5" -> "KWP2000 / ISO 9141 (Ланос Euro-3)"
                     "6", "7", "8", "9" -> "CAN"
-                    else -> "KWP2000 / ISO 14230-4"
+                    else -> if (dpn.isNotEmpty()) "Режим $dpn (KWP2000)" else "KWP2000 Auto"
                 }
-                batteryV = rawCmd("ATRV").replace("V", "").toDoubleOrNull() ?: 12.4
+                batteryV = rawCmd("ATRV").replace("V", "").replace("\r", "").replace("\n", "").toDoubleOrNull() ?: 12.4
                 statusLine = if (ecuConnected) "Подключено к ЭБУ Ланос" else "ELM подключен, ЭБУ не отвечает"
 
                 startPolling(ctx)
@@ -225,12 +214,6 @@ object ObdManager {
                 sb.toString().uppercase().replace("\r", "").replace("\n", "").replace(" ", "")
             } catch (e: Exception) { "" }
         }
-    }
-
-    // Для ручных запросов KWP2000 Mode 21 / Mode 22 (если нужна таблица конкретного ЭБУ)
-    fun sendCustomKwp(cmdHex: String): String {
-        if (!elmConnected) return "Нет подключения"
-        return rawCmd(cmdHex, 2000)
     }
 
     private fun readPid(cmd: String, respPrefix: String, len: Int): IntArray? {
@@ -302,7 +285,6 @@ object ObdManager {
         engineOffFlag = !running
         idleFlag = running && rpm < 1050.0 && tps < 3.0 && speed < 2.0
 
-        // Желаемые обороты ХХ (для Ланоса MR-140: прогрев до 1100-1200, прогретый 840)
         desiredIdleRpm = when {
             coolant < 0.0 -> 1200.0
             coolant < 30.0 -> 1100.0
@@ -310,23 +292,18 @@ object ObdManager {
             coolant < 85.0 -> 920.0
             else -> 840.0
         }
-        // Если на прогретом ЭБУ держит повышенные (как в OpenDiag 960) — отражаем
-        if (warm && idleFlag && mapKpa > 38.0) desiredIdleRpm = 960.0
+        if (warm && idleFlag) desiredIdleRpm = Math.max(desiredIdleRpm, 860.0)
 
-        // Расход воздуха по ДАД + ДТВ (Speed Density)
         val tKelvin = (iat + 273.15).coerceAtLeast(250.0)
         val airGps = (mapKpa * engineLiters * 28.97 / (8.314 * tKelvin)) * (rpm / 120.0) * volEff
         airMassKgH = airGps * 3.6
 
-        // Цикловой расход воздуха (мг/такт) — как в OpenDiag
         val cyclesPerSec = (rpm / 120.0).coerceAtLeast(0.1)
         cycleAirMg = if (running) (airMassKgH * 277.778) / (cyclesPerSec * cylinders.coerceAtLeast(1)) else 0.0
 
-        // Часовой расход топлива (л/ч)
         val fuelGps = airGps / afrStoich.coerceAtLeast(10.0)
         instantLph = if (running) (fuelGps / 745.0) * 3600.0 else 0.0
 
-        // Длительность впрыска (мс)
         val fuelPerCylMg = cycleAirMg / afrStoich.coerceAtLeast(10.0)
         val fuelCorr = 1.0 + (stft + ltft) / 100.0
         val injectorMgPerMs = (injectorCC * 0.745 / 60.0)
@@ -334,7 +311,6 @@ object ObdManager {
             (fuelPerCylMg * fuelCorr / injectorMgPerMs).coerceIn(0.5, 20.0)
         } else 0.0
 
-        // Признак обогащения
         enrichFlag = running && (loadPct > 75.0 || tps > 65.0 || (coolant < 40.0 && rpm > 1200.0))
 
         instantL100 = if (speed > 3.0) (instantLph / speed) * 100.0 else 0.0
@@ -443,13 +419,17 @@ object ObdManager {
     }
 
     fun readDtc(mode: Int) {
-        if (!elmConnected) { dtcResultText = "Сначала подключитесь к ELM327"; notifyUi(); return }
+        if (!elmConnected) {
+            dtcResultText = "Сначала подключитесь к ELM327"
+            notifyUi(); return
+        }
         Thread {
             val cmd = String.format("%02X", mode)
             val sid = String.format("%02X", mode + 0x40)
             val resp = rawCmd(cmd, 2500)
             val codes = parseKwpDtc(resp, sid)
-            dtcList.clear(); dtcList.addAll(codes)
+            dtcList.clear()
+            dtcList.addAll(codes)
             dtcResultText = if (codes.isEmpty()) {
                 if (mode == 3) "Сохранённые ошибки: ошибок нет" else "Ожидающие ошибки: ошибок нет"
             } else {
@@ -467,12 +447,15 @@ object ObdManager {
         if (idx < 0) return emptyList()
         val hex = resp.substring(idx + sidHex.length).filter { it in '0'..'9' || it in 'A'..'F' }
         if (hex.length < 2) return emptyList()
+
         val bytes = ArrayList<Int>()
         var i = 0
         while (i + 1 < hex.length) {
-            bytes.add(hex.substring(i, i + 2).toInt(16)); i += 2
+            bytes.add(hex.substring(i, i + 2).toInt(16))
+            i += 2
         }
         if (bytes.isEmpty()) return emptyList()
+
         val codes = ArrayList<String>()
         if (bytes.size % 2 == 1) {
             val cnt = bytes[0]
@@ -549,18 +532,28 @@ object ObdManager {
 
     fun startLog(ctx: Context): File? {
         val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        val name = "opendiag_lanos_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.csv"
+        val name = "lanos_log_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.csv"
         val f = File(dir, name)
         logSb = StringBuilder("RPM,Speed,Coolant,MAP,FuelLph,FuelL100,Voltage,InjectionMs\n")
-        logFile = f; isLogging = true; notifyUi(); return f
+        logFile = f
+        isLogging = true
+        notifyUi()
+        return f
     }
 
     private fun flushLog(ctx: Context) {
         val f = logFile ?: return
-        try { f.appendText(logSb.toString()); logSb.setLength(0) } catch (_: Exception) {}
+        try {
+            f.appendText(logSb.toString())
+            logSb.setLength(0)
+        } catch (_: Exception) {}
     }
 
     fun stopLog(ctx: Context) {
-        if (isLogging) { flushLog(ctx); isLogging = false; notifyUi() }
+        if (isLogging) {
+            flushLog(ctx)
+            isLogging = false
+            notifyUi()
+        }
     }
 }
