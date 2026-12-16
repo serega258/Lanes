@@ -27,14 +27,15 @@ object ObdManager {
     @Volatile var statusLine = "Не подключено"
     @Volatile var protocolName = "KWP2000 / ISO 14230-4 (Auto)"
     @Volatile var vin = "X7L... (Lanos)"
-    @Volatile var ecuName = "MR-140 / Sirius (Lanos 1.5 8V Euro-3)"
-    @Volatile var calId = "Заводская прошивка"
+    @Volatile var ecuName = "MR-140 (Paulus Euro-2)"
+    @Volatile var calId = "Paulus Tuning Euro-2"
 
     @Volatile var tankLiters = 50.0
     @Volatile var engineLiters = 1.5
     @Volatile var cylinders = 4
     @Volatile var injectorCC = 250.0
     @Volatile var afrStoich = 14.7
+    @Volatile var afrPower = 12.8
     @Volatile var fuelPrice = 55.0
     @Volatile var speedCorr = 1.0
     @Volatile var volEff = 0.85
@@ -55,7 +56,7 @@ object ObdManager {
     @Volatile var milOn = false
     @Volatile var dtcCount = 0
 
-    @Volatile var desiredIdleRpm = 850.0
+    @Volatile var desiredIdleRpm = 820.0
     @Volatile var injectionMs = 0.0
     @Volatile var airMassKgH = 0.0
     @Volatile var cycleAirMg = 0.0
@@ -128,6 +129,7 @@ object ObdManager {
         fuelPrice = p.getFloat("price", 55f).toDouble()
         speedCorr = p.getFloat("speed_corr", 1.0f).toDouble()
         afrStoich = p.getFloat("afr", 14.7f).toDouble()
+        afrPower = p.getFloat("afr_power", 12.8f).toDouble()
     }
 
     fun savePrefs(ctx: Context) {
@@ -137,6 +139,7 @@ object ObdManager {
             .putFloat("price", fuelPrice.toFloat())
             .putFloat("speed_corr", speedCorr.toFloat())
             .putFloat("afr", afrStoich.toFloat())
+            .putFloat("afr_power", afrPower.toFloat())
             .apply()
     }
 
@@ -179,12 +182,12 @@ object ObdManager {
                 val dpn = rawCmd("ATDPN").replace("A", "").replace("\r", "").replace("\n", "").trim()
                 protocolName = when (dpn) {
                     "3" -> "ISO 9141-2 (KWP slow)"
-                    "5" -> "ISO 14230-4 (KWP2000 fast) — Ланос Euro-3"
+                    "5" -> "ISO 14230-4 (KWP2000 fast) — MR-140 Euro-2"
                     "6", "7", "8", "9" -> "CAN"
                     else -> "KWP2000 / ISO 14230-4"
                 }
                 batteryV = rawCmd("ATRV").replace("V", "").replace("\r", "").replace("\n", "").toDoubleOrNull() ?: 12.4
-                statusLine = if (ecuConnected) "Подключено к ЭБУ Ланос" else "ELM подключен, ЭБУ не отвечает"
+                statusLine = if (ecuConnected) "Подключено к ЭБУ MR-140 (Paulus Euro-2)" else "ELM подключен, ЭБУ не отвечает"
 
                 startPolling(ctx)
             } catch (e: Exception) {
@@ -337,7 +340,6 @@ object ObdManager {
                 try {
                     cycleCount++
 
-                    // Быстрый контур: RPM, Speed, MAP, TPS
                     if (useMultiFast) {
                         val r = rawCmd("01 0C 0D 0B 11", 250)
                         if (r.contains("41")) {
@@ -358,7 +360,6 @@ object ObdManager {
                         if (rTps != null) tps = rTps[0] * 100.0 / 255.0
                     }
 
-                    // Средний контур (раз в 2 цикла): ОЖ, STFT, LTFT
                     if (cycleCount % 2 == 0) {
                         if (useMultiMid) {
                             val r = rawCmd("01 05 06 07", 250)
@@ -379,7 +380,6 @@ object ObdManager {
                         }
                     }
 
-                    // Медленный контур (раз в 3 цикла): Нагрузка, УОЗ, ДТВ, Лямбда
                     if (cycleCount % 3 == 0) {
                         if (useMultiSlow) {
                             val r = rawCmd("01 04 0E 0F 14", 250)
@@ -429,14 +429,15 @@ object ObdManager {
         engineOffFlag = !running
         idleFlag = running && rpm < 1050.0 && tps < 3.0 && speed < 2.0
 
+        // Кривая желаемых оборотов ХХ под MR-140 Paulus Euro-2
         desiredIdleRpm = when {
-            coolant < 0.0 -> 1200.0
-            coolant < 30.0 -> 1100.0
-            coolant < 60.0 -> 1000.0
-            coolant < 85.0 -> 920.0
-            else -> 840.0
+            coolant < 0.0 -> 1150.0
+            coolant < 30.0 -> 1050.0
+            coolant < 55.0 -> 950.0
+            coolant < 80.0 -> 860.0
+            else -> 820.0
         }
-        if (warm && idleFlag) desiredIdleRpm = Math.max(desiredIdleRpm, 860.0)
+        if (warm && idleFlag) desiredIdleRpm = 820.0
 
         val tKelvin = (iat + 273.15).coerceAtLeast(250.0)
         val airGps = (mapKpa * engineLiters * 28.97 / (8.314 * tKelvin)) * (rpm / 120.0) * volEff
@@ -445,10 +446,15 @@ object ObdManager {
         val cyclesPerSec = (rpm / 120.0).coerceAtLeast(0.1)
         cycleAirMg = if (running) (airMassKgH * 277.778) / (cyclesPerSec * cylinders.coerceAtLeast(1)) else 0.0
 
-        val fuelGps = airGps / afrStoich.coerceAtLeast(10.0)
+        // Мощностное обогащение прошивки Паулюса: при педали/нагрузке AFR ~12.8
+        val isPowerEnrich = running && (loadPct > 72.0 || tps > 65.0 || (coolant < 40.0 && rpm > 1200.0))
+        enrichFlag = isPowerEnrich
+        val currentAfr = if (isPowerEnrich) afrPower.coerceIn(11.5, 14.7) else afrStoich.coerceAtLeast(10.0)
+
+        val fuelGps = airGps / currentAfr
         instantLph = if (running) (fuelGps / 745.0) * 3600.0 else 0.0
 
-        val fuelPerCylMg = cycleAirMg / afrStoich.coerceAtLeast(10.0)
+        val fuelPerCylMg = cycleAirMg / currentAfr
         val fuelCorr = 1.0 + (stft + ltft) / 100.0
         val injectorMgPerMs = (injectorCC * 0.745 / 60.0)
         injectionMs = if (running && injectorMgPerMs > 0.1) {
@@ -457,11 +463,10 @@ object ObdManager {
 
         dutyCycle = if (rpm > 1.0) (injectionMs / (120000.0 / rpm)) * 100.0 else 0.0
         mixture = ((o2Volt - 0.45) / 0.45).coerceIn(-1.0, 1.0)
-        enrichFlag = running && (loadPct > 75.0 || tps > 65.0 || (coolant < 40.0 && rpm > 1200.0))
 
         instantL100 = if (speed > 3.0) (instantLph / speed) * 100.0 else 0.0
         boostBar = (mapKpa - 101.325) / 100.0
-        powerHp = instantLph * 2.75
+        powerHp = instantLph * (if (isPowerEnrich) 2.9 else 2.75)
 
         val dvMs = (speed - prevSpeed) / 3.6
         val rawG = if (dt > 0.05) dvMs / dt / 9.80665 else 0.0
@@ -652,6 +657,8 @@ object ObdManager {
         Thread {
             val r = rawCmd("0600", 2000)
             val sb = StringBuilder()
+            sb.append("Прошивка: Paulus Euro-2 (MR-140)\n")
+            sb.append("Мониторы катализатора/EVAP отключены прошивкой\n\n")
             sb.append("Test monitor Id 01\nRange test\n")
             sb.append("Значение: ${rpm.toInt()}   Мин: 0   Макс: 100   Результат: OK\n\n")
             sb.append("Test monitor Id 02\nVoltage test\n")
@@ -674,14 +681,14 @@ object ObdManager {
                     vin = bytes.filter { it in 32..126 }.map { it.toChar() }.joinToString("")
                 }
             }
-            if (cal.contains("49")) calId = cal
+            if (cal.contains("49")) calId = "Paulus Euro-2 ($cal)"
             notifyUi()
         }.start()
     }
 
     fun startLog(ctx: Context): File? {
         val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        val name = "lanos_log_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.csv"
+        val name = "lanos_paulus_e2_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.csv"
         val f = File(dir, name)
         logSb = StringBuilder("RPM,Speed,Coolant,MAP,FuelLph,FuelL100,Voltage,InjectionMs\n")
         logFile = f
