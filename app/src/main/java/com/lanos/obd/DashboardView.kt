@@ -11,9 +11,8 @@ import kotlin.math.sin
 
 class DashboardView(context: Context) : View(context) {
 
-    // Расширенная ландшафтная пропорция под экран телефона
     private val baseW = 1400f
-    private val baseH = 720f
+    private val baseH = 690f
     private var scale = 1f
     private var offX = 0f
     private var offY = 0f
@@ -34,17 +33,17 @@ class DashboardView(context: Context) : View(context) {
         style = Paint.Style.STROKE
     }
 
-    private val resetBtnRect = RectF(640f, 654f, 770f, 696f)
+    private val resetBtnRect = RectF(645f, 650f, 775f, 686f)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
         canvas.drawColor(bgDark)
 
         rotatedPortrait = height > width
 
         canvas.save()
         if (rotatedPortrait) {
-            // Если экран всё ещё портретный — поворачиваем сам холст на 90°
             canvas.translate(width.toFloat(), 0f)
             canvas.rotate(90f)
             val cw = height.toFloat()
@@ -64,27 +63,29 @@ class DashboardView(context: Context) : View(context) {
             canvas.scale(scale, scale)
         }
 
-        drawThermometers(canvas)
-        drawMainGauges(canvas)
-        drawRealLanosIndicators(canvas)
-        drawFuelInfoPanel(canvas)
-        drawPedalBar(canvas)
-        drawFieldsRow(canvas)
-        drawFuelBlock(canvas)
-        drawRightColumn(canvas)
+        try {
+            drawThermometers(canvas)
+            drawMainGauges(canvas)
+            drawRealLanosIndicators(canvas)
+            drawFuelInfoPanel(canvas)
+            drawPedalBar(canvas)
+            drawFieldsRow(canvas)
+            drawFuelBlock(canvas)
+            drawRightColumn(canvas)
+        } catch (_: Exception) {
+        }
 
         canvas.restore()
     }
 
-    // === ЛЕВЫЕ ТЕРМОМЕТРЫ tEng и tAtm ===
     private fun drawThermometers(canvas: Canvas) {
         drawThermometer(canvas, 42f, "tEng", ObdManager.coolant.toFloat(), -30f, 100f)
-        drawThermometer(canvas, 105f, "tAtm", ObdManager.iat.toFloat(), -30f, 100f)
+        drawThermometer(canvas, 104f, "tAtm", ObdManager.iat.toFloat(), -30f, 100f)
     }
 
     private fun drawThermometer(canvas: Canvas, x: Float, label: String, value: Float, minV: Float, maxV: Float) {
-        val top = 120f
-        val bottom = 500f
+        val top = 115f
+        val bottom = 480f
         val tubeW = 16f
 
         textPaint.color = yellow
@@ -124,12 +125,10 @@ class DashboardView(context: Context) : View(context) {
         paint.shader = null
     }
 
-    // === ДВА БОЛЬШИХ ЦИФЕРБЛАТА ===
     private fun drawMainGauges(canvas: Canvas) {
-        // Тахометр x100 (0..80)
         drawBigCircleGauge(
             canvas,
-            cx = 310f, cy = 200f, r = 145f,
+            cx = 305f, cy = 195f, r = 142f,
             minV = 0f, maxV = 80f, step = 10f,
             value = (ObdManager.rpm / 100.0).toFloat(),
             centerLabel = "x100",
@@ -137,10 +136,9 @@ class DashboardView(context: Context) : View(context) {
             redStart = 65f, redEnd = 80f
         )
 
-        // Спидометр Km/h (0..240)
         drawBigCircleGauge(
             canvas,
-            cx = 650f, cy = 200f, r = 145f,
+            cx = 640f, cy = 195f, r = 142f,
             minV = 0f, maxV = 240f, step = 20f,
             value = ObdManager.speed.toFloat(),
             centerLabel = "Km/h",
@@ -148,22 +146,21 @@ class DashboardView(context: Context) : View(context) {
             redStart = 180f, redEnd = 240f
         )
 
-        // Одометр поездки внутри нижней части спидометра
         val odo = String.format(Locale.US, "%06d", (ObdManager.distTripKm.toInt() % 1000000))
-        val boxW = 22f
-        val boxH = 26f
+        val boxW = 21f
+        val boxH = 25f
         val totalW = odo.length * boxW
-        val boxX = 650f - totalW / 2f
-        val boxY = 305f
+        val boxX = 640f - totalW / 2f
+        val boxY = 296f
         for (i in odo.indices) {
             val x = boxX + i * boxW
             paint.style = Paint.Style.FILL
             paint.color = Color.parseColor("#E0E0E0")
             canvas.drawRect(x, boxY, x + boxW - 2f, boxY + boxH, paint)
             textPaint.color = Color.BLACK
-            textPaint.textSize = 20f
+            textPaint.textSize = 19f
             textPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText(odo[i].toString(), x + boxW / 2f - 1f, boxY + 20f, textPaint)
+            canvas.drawText(odo[i].toString(), x + boxW / 2f - 1f, boxY + 19f, textPaint)
         }
     }
 
@@ -224,7 +221,7 @@ class DashboardView(context: Context) : View(context) {
             }
 
             textPaint.color = if (v >= redStart) red else white
-            textPaint.textSize = 22f
+            textPaint.textSize = 21f
             textPaint.textAlign = Paint.Align.CENTER
             val rt = r - 58f
             val tx = cx + cos(rad).toFloat() * rt
@@ -260,31 +257,29 @@ class DashboardView(context: Context) : View(context) {
         canvas.drawText(value.toInt().toString(), cx, cy + 45f, textPaint)
     }
 
-    // === РЕАЛЬНЫЕ ДЛЯ ЛАНОСА ИНДИКАТОРЫ: CE / FAN / LOOP / Eco ===
     private fun drawRealLanosIndicators(canvas: Canvas) {
-        val y = 358f
-        drawPill(canvas, 170f, y, 80f, "CE", ObdManager.milOn, red)
-        drawPill(canvas, 265f, y, 90f, "FAN", ObdManager.coolant > 97.0, Color.parseColor("#FF9800"))
+        val y = 350f
+        drawPill(canvas, 175f, y, 78f, "CE", ObdManager.milOn, red)
+        drawPill(canvas, 268f, y, 88f, "FAN", ObdManager.coolant > 97.0, Color.parseColor("#FF9800"))
         val loop = ObdManager.coolant > 60.0 && ObdManager.rpm > 400.0
-        drawPill(canvas, 370f, y, 100f, "LOOP", loop, green)
+        drawPill(canvas, 370f, y, 96f, "LOOP", loop, green)
         val eco = ObdManager.speed > 30 && ObdManager.instantL100 in 1.0..9.0
-        drawPill(canvas, 485f, y, 85f, "Eco", eco, Color.parseColor("#66BB6A"))
+        drawPill(canvas, 480f, y, 84f, "Eco", eco, Color.parseColor("#66BB6A"))
     }
 
     private fun drawPill(canvas: Canvas, x: Float, y: Float, w: Float, text: String, active: Boolean, activeColor: Int) {
-        val h = 24f
+        val h = 23f
         paint.style = Paint.Style.FILL
         paint.color = if (active) activeColor else Color.parseColor("#444444")
-        canvas.drawRoundRect(RectF(x, y, x + w, y + h), 12f, 12f, paint)
+        canvas.drawRoundRect(RectF(x, y, x + w, y + h), 11f, 11f, paint)
         textPaint.color = if (active) Color.BLACK else Color.parseColor("#CCCCCC")
-        textPaint.textSize = 13f
+        textPaint.textSize = 12f
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(text, x + w / 2f, y + 17f, textPaint)
+        canvas.drawText(text, x + w / 2f, y + 16f, textPaint)
     }
 
-    // === ПАНЕЛЬ РАСХОДА ===
     private fun drawFuelInfoPanel(canvas: Canvas) {
-        val panelRect = RectF(145f, 394f, 785f, 514f)
+        val panelRect = RectF(140f, 382f, 785f, 498f)
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#262626")
         canvas.drawRoundRect(panelRect, 8f, 8f, paint)
@@ -293,7 +288,6 @@ class DashboardView(context: Context) : View(context) {
         paint.strokeWidth = 1.5f
         canvas.drawRoundRect(panelRect, 8f, 8f, paint)
 
-        // 1. Мгновенный расход
         val isMoving = ObdManager.speed > 3.0 && ObdManager.rpm > 300.0
         val instValue = if (isMoving) ObdManager.instantL100 else ObdManager.instantLph
         val instUnit = if (isMoving) "л/100км" else "л/ч"
@@ -305,72 +299,68 @@ class DashboardView(context: Context) : View(context) {
         }
 
         textPaint.color = yellow
-        textPaint.textSize = 15f
+        textPaint.textSize = 14f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Мгновенный расход", 160f, 416f, textPaint)
+        canvas.drawText("Мгновенный расход", 155f, 404f, textPaint)
 
         textPaint.color = instColor
-        textPaint.textSize = 32f
-        canvas.drawText(String.format(Locale.US, "%.1f", instValue), 160f, 454f, textPaint)
+        textPaint.textSize = 30f
+        canvas.drawText(String.format(Locale.US, "%.1f", instValue), 155f, 440f, textPaint)
 
         textPaint.color = Color.parseColor("#CCCCCC")
-        textPaint.textSize = 14f
-        canvas.drawText(instUnit, 275f, 452f, textPaint)
+        textPaint.textSize = 13f
+        canvas.drawText(instUnit, 265f, 438f, textPaint)
 
-        // 2. Средний расход
         textPaint.color = yellow
-        textPaint.textSize = 15f
+        textPaint.textSize = 14f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Средний расход", 480f, 416f, textPaint)
+        canvas.drawText("Средний расход", 475f, 404f, textPaint)
 
         textPaint.color = white
-        textPaint.textSize = 32f
-        canvas.drawText(String.format(Locale.US, "%.1f", ObdManager.avgL100), 480f, 454f, textPaint)
+        textPaint.textSize = 30f
+        canvas.drawText(String.format(Locale.US, "%.1f", ObdManager.avgL100), 475f, 440f, textPaint)
 
         textPaint.color = Color.parseColor("#CCCCCC")
-        textPaint.textSize = 14f
-        canvas.drawText("л/100км", 590f, 452f, textPaint)
+        textPaint.textSize = 13f
+        canvas.drawText("л/100км", 580f, 438f, textPaint)
 
-        // 3. За поездку (литры)
         textPaint.color = yellow
-        textPaint.textSize = 15f
+        textPaint.textSize = 14f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("За поездку", 160f, 480f, textPaint)
+        canvas.drawText("За поездку", 155f, 466f, textPaint)
 
         textPaint.color = Color.parseColor("#00E5FF")
-        textPaint.textSize = 24f
-        canvas.drawText(String.format(Locale.US, "%.2f", ObdManager.fuelUsedTripL), 160f, 506f, textPaint)
+        textPaint.textSize = 23f
+        canvas.drawText(String.format(Locale.US, "%.2f", ObdManager.fuelUsedTripL), 155f, 492f, textPaint)
 
         textPaint.color = Color.parseColor("#CCCCCC")
-        textPaint.textSize = 14f
-        canvas.drawText("л", 245f, 504f, textPaint)
+        textPaint.textSize = 13f
+        canvas.drawText("л", 238f, 490f, textPaint)
 
-        // 4. Стоимость поездки
         textPaint.color = yellow
-        textPaint.textSize = 15f
+        textPaint.textSize = 14f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Стоимость поездки", 480f, 480f, textPaint)
+        canvas.drawText("Стоимость поездки", 475f, 466f, textPaint)
 
         textPaint.color = Color.parseColor("#B388FF")
-        textPaint.textSize = 24f
-        canvas.drawText(String.format(Locale.US, "%.0f", ObdManager.costTrip), 480f, 506f, textPaint)
+        textPaint.textSize = 23f
+        canvas.drawText(String.format(Locale.US, "%.0f", ObdManager.costTrip), 475f, 492f, textPaint)
 
         textPaint.color = Color.parseColor("#CCCCCC")
-        textPaint.textSize = 14f
-        canvas.drawText("₽", 560f, 504f, textPaint)
+        textPaint.textSize = 13f
+        canvas.drawText("₽", 555f, 490f, textPaint)
     }
 
-    // === ПОЛОСА ПЕДАЛИ ГАЗА (TPS) ===
     private fun drawPedalBar(canvas: Canvas) {
-        val x = 145f
-        val y = 524f
-        val w = 640f
-        val h = 16f
+        val x = 140f
+        val y = 526f
+        val w = 645f
+        val h = 15f
 
         textPaint.color = yellow
         textPaint.textSize = 13f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Педаль газа (TPS) ${ObdManager.tps.toInt()}%", x, 558f, textPaint)
+        canvas.drawText("Педаль газа (TPS) ${ObdManager.tps.toInt()}%", x, 518f, textPaint)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#111111")
@@ -392,37 +382,35 @@ class DashboardView(context: Context) : View(context) {
         canvas.drawRoundRect(RectF(x, y, x + w, y + h), 4f, 4f, paint)
     }
 
-    // === ПОЛЯ Duty cycle / Время форсунки / Сеть V / O2 ===
     private fun drawFieldsRow(canvas: Canvas) {
-        drawField(canvas, 175f, 590f, "Duty cycle", String.format(Locale.US, "%.0f", ObdManager.dutyCycle))
-        drawField(canvas, 475f, 590f, "Время форсунки", String.format(Locale.US, "%.2f", ObdManager.injectionMs))
-        drawField(canvas, 175f, 630f, "Сеть V.", String.format(Locale.US, "%.1f", ObdManager.batteryV))
-        drawField(canvas, 475f, 630f, "O₂", String.format(Locale.US, "%.2f", ObdManager.o2Volt))
+        drawField(canvas, 175f, 575f, "Duty cycle", String.format(Locale.US, "%.0f", ObdManager.dutyCycle))
+        drawField(canvas, 475f, 575f, "Время форсунки", String.format(Locale.US, "%.2f", ObdManager.injectionMs))
+        drawField(canvas, 175f, 615f, "Сеть V.", String.format(Locale.US, "%.1f", ObdManager.batteryV))
+        drawField(canvas, 475f, 615f, "O₂", String.format(Locale.US, "%.2f", ObdManager.o2Volt))
     }
 
     private fun drawField(canvas: Canvas, x: Float, y: Float, label: String, value: String) {
         textPaint.color = yellow
-        textPaint.textSize = 16f
+        textPaint.textSize = 15f
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(label, x, y, textPaint)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#111111")
-        canvas.drawRect(x + 150f, y - 20f, x + 225f, y + 6f, paint)
+        canvas.drawRect(x + 150f, y - 19f, x + 225f, y + 6f, paint)
         paint.style = Paint.Style.STROKE
         paint.color = Color.parseColor("#888888")
         paint.strokeWidth = 2f
-        canvas.drawRect(x + 150f, y - 20f, x + 225f, y + 6f, paint)
+        canvas.drawRect(x + 150f, y - 19f, x + 225f, y + 6f, paint)
 
         textPaint.color = white
-        textPaint.textSize = 16f
+        textPaint.textSize = 15f
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText(value, x + 187f, y + 1f, textPaint)
     }
 
-    // === НИЖНИЙ БЛОК РАСХОДА ===
     private fun drawFuelBlock(canvas: Canvas) {
-        val rect = RectF(145f, 650f, 785f, 704f)
+        val rect = RectF(140f, 642f, 785f, 692f)
         paint.style = Paint.Style.STROKE
         paint.color = Color.parseColor("#666666")
         paint.strokeWidth = 2f
@@ -433,43 +421,41 @@ class DashboardView(context: Context) : View(context) {
         val l100inst = if (ObdManager.speed < 5.0) "---" else String.format(Locale.US, "%.1f", ObdManager.instantL100)
 
         textPaint.color = white
-        textPaint.textSize = 14f
+        textPaint.textSize = 13f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Ср. расход: $l100avg л/100км", 160f, 675f, textPaint)
-        canvas.drawText("Мгновенный: $l100inst л/100км | $lph л/ч", 410f, 675f, textPaint)
+        canvas.drawText("Ср. расход: $l100avg л/100км", 152f, 671f, textPaint)
+        canvas.drawText("Мгновенный: $l100inst л/100км | $lph л/ч", 395f, 671f, textPaint)
 
-        resetBtnRect.set(640f, 654f, 770f, 696f)
+        resetBtnRect.set(645f, 650f, 775f, 686f)
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#555555")
         canvas.drawRoundRect(resetBtnRect, 10f, 10f, paint)
         textPaint.color = white
-        textPaint.textSize = 16f
+        textPaint.textSize = 15f
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("Обнулить", resetBtnRect.centerX(), resetBtnRect.centerY() + 6f, textPaint)
     }
 
-    // === ПРАВАЯ КОЛОНКА ===
     private fun drawRightColumn(canvas: Canvas) {
         drawMapBar(canvas)
         drawThrottleBar(canvas)
-
-        drawMiniGauge(canvas, 1140f, 175f, 70f, -30f, 30f, ObdManager.stft.toFloat(), "Коррекция краткосрочная %")
+        drawMiniGauge(canvas, 1140f, 165f, 65f, -30f, 30f, ObdManager.stft.toFloat(), "Коррекция краткосрочная %")
         drawMixtureBar(canvas)
-        drawMiniGauge(canvas, 1140f, 415f, 70f, -30f, 30f, ObdManager.ltft.toFloat(), "Коррекция долговременная %")
-        drawMiniGauge(canvas, 1140f, 620f, 65f, -10f, 50f, ObdManager.timing.toFloat(), "Опережение зажигания °")
+        drawMiniGauge(canvas, 1140f, 405f, 65f, -30f, 30f, ObdManager.ltft.toFloat(), "Коррекция долговременная %")
+        drawMiniGauge(canvas, 1140f, 600f, 62f, -10f, 50f, ObdManager.timing.toFloat(), "Опережение зажигания °")
     }
 
     private fun drawMapBar(canvas: Canvas) {
         val x = 810f
-        val top = 90f
-        val bottom = 500f
-        val w = 24f
+        val top = 85f
+        val bottom = 485f
+        val w = 22f
 
         textPaint.color = yellow
-        textPaint.textSize = 20f
+        textPaint.textSize = 19f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("MAP", 805f, 40f, textPaint)
-        canvas.drawText("${ObdManager.mapKpa.toInt()} кПа", 805f, 64f, textPaint)
+        canvas.drawText("MAP", 805f, 36f, textPaint)
+        canvas.drawText("${ObdManager.mapKpa.toInt()} кПа", 805f, 60f, textPaint)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#111111")
@@ -482,32 +468,32 @@ class DashboardView(context: Context) : View(context) {
         canvas.drawRect(x, fillTop, x + w, bottom, paint)
 
         textPaint.color = Color.parseColor("#AAAAAA")
-        textPaint.textSize = 13f
+        textPaint.textSize = 12f
         textPaint.textAlign = Paint.Align.LEFT
         for (k in 0..100 step 10) {
             val y = bottom - (k / maxKpa) * (bottom - top)
             thinPaint.color = Color.parseColor("#AAAAAA")
             thinPaint.strokeWidth = 1.5f
             canvas.drawLine(x + w, y, x + w + 6f, y, thinPaint)
-            canvas.drawText(k.toString(), x + w + 10f, y + 5f, textPaint)
+            canvas.drawText(k.toString(), x + w + 10f, y + 4f, textPaint)
         }
     }
 
     private fun drawThrottleBar(canvas: Canvas) {
         val x = 920f
-        val y = 40f
-        val w = 440f
-        val h = 26f
+        val y = 38f
+        val w = 445f
+        val h = 24f
 
         textPaint.color = yellow
-        textPaint.textSize = 17f
+        textPaint.textSize = 16f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Дросс. % v", x, y - 8f, textPaint)
+        canvas.drawText("Дросс. % v", x, y - 6f, textPaint)
 
         textPaint.color = white
-        textPaint.textSize = 18f
+        textPaint.textSize = 17f
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("${ObdManager.tps.toInt()}", x + w, y - 8f, textPaint)
+        canvas.drawText("${ObdManager.tps.toInt()}", x + w, y - 6f, textPaint)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#111111")
@@ -522,14 +508,14 @@ class DashboardView(context: Context) : View(context) {
 
     private fun drawMixtureBar(canvas: Canvas) {
         val x = 940f
-        val y = 282f
-        val w = 400f
-        val h = 20f
+        val y = 272f
+        val w = 405f
+        val h = 18f
 
         textPaint.color = yellow
-        textPaint.textSize = 17f
+        textPaint.textSize = 16f
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Топливная смесь", x, y - 10f, textPaint)
+        canvas.drawText("Топливная смесь", x, y - 8f, textPaint)
 
         val grad = LinearGradient(
             x, y, x + w, y,
@@ -547,10 +533,10 @@ class DashboardView(context: Context) : View(context) {
         canvas.drawRect(mx - 2f, y - 4f, mx + 2f, y + h + 4f, paint)
 
         textPaint.color = Color.parseColor("#CCCCCC")
-        textPaint.textSize = 13f
-        canvas.drawText("Бедная", x, y + h + 18f, textPaint)
+        textPaint.textSize = 12f
+        canvas.drawText("Бедная", x, y + h + 16f, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Богатая", x + w, y + h + 18f, textPaint)
+        canvas.drawText("Богатая", x + w, y + h + 16f, textPaint)
     }
 
     private fun drawMiniGauge(
@@ -560,9 +546,9 @@ class DashboardView(context: Context) : View(context) {
         title: String
     ) {
         textPaint.color = yellow
-        textPaint.textSize = 15f
+        textPaint.textSize = 14f
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(title, cx, cy - r - 14f, textPaint)
+        canvas.drawText(title, cx, cy - r - 12f, textPaint)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#111111")
@@ -578,27 +564,27 @@ class DashboardView(context: Context) : View(context) {
         for (i in 0..6) {
             val f = i / 6f
             val ang = Math.toRadians((startAngle + f * sweep).toDouble())
-            val x1 = cx + cos(ang).toFloat() * (r - 10f)
-            val y1 = cy + sin(ang).toFloat() * (r - 10f)
-            val x2 = cx + cos(ang).toFloat() * (r - 20f)
-            val y2 = cy + sin(ang).toFloat() * (r - 20f)
+            val x1 = cx + cos(ang).toFloat() * (r - 9f)
+            val y1 = cy + sin(ang).toFloat() * (r - 9f)
+            val x2 = cx + cos(ang).toFloat() * (r - 18f)
+            val y2 = cy + sin(ang).toFloat() * (r - 18f)
             thinPaint.color = Color.parseColor("#80DEEA")
-            thinPaint.strokeWidth = 2.5f
+            thinPaint.strokeWidth = 2f
             canvas.drawLine(x1, y1, x2, y2, thinPaint)
 
             val labelV = minV + (maxV - minV) * f
             textPaint.color = Color.parseColor("#CCCCCC")
-            textPaint.textSize = 11f
-            val lx = cx + cos(ang).toFloat() * (r - 34f)
-            val ly = cy + sin(ang).toFloat() * (r - 34f) + 4f
+            textPaint.textSize = 10f
+            val lx = cx + cos(ang).toFloat() * (r - 30f)
+            val ly = cy + sin(ang).toFloat() * (r - 30f) + 4f
             canvas.drawText(labelV.toInt().toString(), lx, ly, textPaint)
         }
 
         val clamped = value.coerceIn(minV, maxV)
         val frac = (clamped - minV) / (maxV - minV)
         val ang = Math.toRadians((startAngle + frac * sweep).toDouble())
-        val nx = cx + cos(ang).toFloat() * (r - 24f)
-        val ny = cy + sin(ang).toFloat() * (r - 24f)
+        val nx = cx + cos(ang).toFloat() * (r - 22f)
+        val ny = cy + sin(ang).toFloat() * (r - 22f)
         paint.style = Paint.Style.STROKE
         paint.color = red
         paint.strokeWidth = 3f
@@ -607,12 +593,12 @@ class DashboardView(context: Context) : View(context) {
 
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#555555")
-        canvas.drawCircle(cx, cy, 6f, paint)
+        canvas.drawCircle(cx, cy, 5f, paint)
 
         textPaint.color = white
-        textPaint.textSize = 16f
+        textPaint.textSize = 15f
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(String.format(Locale.US, "%.0f", value), cx, cy + r - 8f, textPaint)
+        canvas.drawText(String.format(Locale.US, "%.0f", value), cx, cy + r - 6f, textPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
